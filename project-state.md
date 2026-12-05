@@ -6,7 +6,7 @@ itinerary and live location). Source of truth for requirements:
 substitute. This file is updated at the end of every milestone and read
 before starting the next one.
 
-Last updated: **2026-12-05 — v2-14-4 delivered (`pasyal-v2-14-4.zip`): the owner's v2-14-3 field report — make the payment purpose count. **1 — "What's it for?" is now REQUIRED and a multi-select dropdown** (the owner's proposal, adopted with one refinement): the old single-select with its "General settle-up (nothing specific)" escape is gone. The field is a dropdown of checkboxes — every expense still owed between the picked From → To with its remaining amount on the right, Select all / Clear controls, a live trigger summary ("Select expenses…" → "Tokyo hotel — ₱4,800.00" → "2 expenses · ₱8,000.00") — and the Amount field auto-totals the selection and turns read-only; deselecting updates it live. Submitting with nothing selected while something IS outstanding is refused ("Pick at least one expense — a payment without one leaves the listed debts unsettled") — an unlinked general payment was exactly what still left expenses listed as unpaid in the owner's testing. The insert now writes ONE row per selected expense (the settlements table's single expense_id column is what multi-select means here: several rows, not several links), each with its exact link and amount, the note riding on every row — so every settled expense leaves the drill-down's lists immediately and the recorded data finally equals the options the dialog displayed. The refinement: a pair with NOTHING outstanding may still record a general payment (FR-SET-03's advance-payment entry stays reachable). The drill-down's pair-row Record buttons now preselect the pair's expenses; the expense page's "Pay your share" prefill selects exactly its one expense. **2 — the Note field's placeholder is "Reference Transaction"** (label unchanged). Engine and DB untouched — no migration; the v2-14-3 attribution invariants already guarantee the options sum to the pair debt. Gates: lint 0 · typecheck 0 · vitest 231 passed/52 skipped (unchanged) · build green · budget 172.6/300 KB (±0.0) · mocked Playwright 63 passed + 10 env-gated (62 + 1 new spec: two expenses one pair — the required error, the auto-total at ₱8,000, two posted rows with exact links and amounts, both history lines, the drill-down's "Who Ben owes" empty afterwards; the v2-14-1 purpose test and the v2-14-2 no-purpose regression moved to a genuinely no-debt pair (Ella→Ben) since general payments are now only legal there; the settlements mock accepts array bodies). Diff vs the v2-14-3 zip = balances.vue + pages.spec.ts + scripts/visual-v2144.mjs (new) + a one-line no-unused fix in scripts/visual-v2143.mjs + this doc. Owner action still open from v2-14-1: `supabase db push` for the purpose columns.**
+Last updated: **2026-12-06 — v2-14-8 delivered (`pasyal-v2-14-8.zip`): the owner's v2-14-8 request — Settings: an app theme APPEARANCE option, System / Light / Dark. **Scope**: the v2-13 color-mode plugin followed the OS only (`prefers-color-scheme` → `.dark` on <html>), with no way for the user to override it. Now the Settings page leads with an Appearance card — a three-pill exclusive row (System / Light / Dark, role=group + aria-pressed, same conventions as the map/itinerary day filters) — and the choice is remembered in localStorage (`pasyal:theme-preference`, same namespace and degrade-to-per-visit pattern as demo mode). **Wiring**: new pure lib (app/lib/theme.ts — the three-word validation, the storage read, and the class decision `resolveThemeDark`: a forced choice pins the class and ignores the OS, "system" delegates to the OS) + composable (useThemePreference — shared useState) + the color-mode plugin rewritten to resolve the two sources: it stays client-only, reads the stored preference before first paint (no flash of the wrong theme), still follows the OS live in "system", and WATCHES the shared state so a Settings change applies instantly app-wide, no reload. The same apply() repaints the two `theme-color` meta tags (browser chrome / PWA title bar follows the page surface — forced Light on a dark-OS device no longer gets a dark chrome over a light page; "system" restores the media-scoped originals #f5f5f5/#0e0e0e). Presentation-only: no data, no new deps, no CSS token changes. **Gates**: lint 0 · typecheck 0 · vitest 240 passed/52 skipped (+8: tests/unit/theme.spec.ts pins the storage validation, the exhaustive class-decision table, and the chrome colors against nuxt.config) · build green · budget 172.9/300 KB gz (+0.3 for lib+composable+plugin) · mocked Playwright 67 passed + 10 env-gated (66+1: the Appearance spec — OS emulated dark, System default follows it, forced Light drops `.dark` and repaints both metas, forced Dark returns, System restores the media-scoped metas, and a reload proves the stored preference wins over the OS before first paint). Production visual pass (scripts/visual-v2148.mjs, port 4180): dark canvas on system+dark OS → light canvas after forcing Light (OS still dark) → dark again on Dark → light on a fresh light-OS context; theme-color metas logged at every step. Diff vs the v2-14-7 zip = app/lib/theme.ts (new) + app/composables/useThemePreference.ts (new) + app/plugins/color-mode.client.ts + app/pages/settings.vue + tests/unit/theme.spec.ts (new) + tests/e2e/pages.spec.ts + scripts/visual-v2148.mjs (new) + this doc; tree restored from download/pasyal-v2-14-7.zip (sandbox recycle) and diff-verified before the work; Playwright chromium reinstalled (cache cleared by the recycle). Owner action still open from v2-14-1: `supabase db push` for the purpose columns.**
 ---
 
 ## Milestones (SPEC §14.2)
@@ -57,7 +57,318 @@ Last updated: **2026-12-05 — v2-14-4 delivered (`pasyal-v2-14-4.zip`): the own
 
 ---
 
-## Current state — v2-14-4 (Balances: the payment purpose is required + multi-select with auto-total, 2026-12-05)
+## Current state — v2-14-8 (Settings: theme appearance — System / Light / Dark, 2026-12-06)
+
+The owner's brief (on top of the delivered v2-14-7 baseline), from field
+usage: "Base on pasyal-v2-14-7, I want to improve some UI/UX and
+functionality, base on my actual usage. Settings Page: 1. Create a Option
+to make the app theme appearance System, Light and Dark. remember to
+focus only on what task i gave you. update the project state after. name
+the latest zip file with pasyal-v2-14-8.zip"
+
+What shipped (presentation-only, no data path touched):
+
+- **`app/lib/theme.ts` (new)** — the pure half: `ThemePreference`
+  ('system' | 'light' | 'dark'), the `pasyal:theme-preference` storage
+  key, `readStoredThemePreference()` (only the three known words survive
+  a localStorage round trip; missing/corrupt/throwing storage degrades
+  to 'system' = the pre-v2-14-8 behavior), `resolveThemeDark()` (a
+  forced choice pins the class regardless of the OS, 'system' delegates
+  to the OS answer), and `THEME_COLORS` (#f5f5f5/#0e0e0e — kept in
+  lockstep with the two `theme-color` meta tags nuxt.config.ts declares).
+- **`app/composables/useThemePreference.ts` (new)** — the shared state
+  (useDemoMode pattern): useState whose client factory reads the stored
+  preference, `setTheme()` writes state + localStorage
+  (private-browsing failures degrade to a per-visit choice).
+- **`app/plugins/color-mode.client.ts` (rewritten)** — v2-13's
+  OS-following behavior becomes the 'system' arm of a resolver. Still
+  client-only (class absent in SSR HTML, present before first paint of
+  the hydrated app); the plugin is the FIRST state consumer, so the
+  stored preference resolves before first paint (no flash). The OS
+  `change` listener stays live; a `watch` on the shared state makes a
+  Settings change apply instantly app-wide. `syncThemeColorMeta()`
+  repaints both `theme-color` metas on a forced choice (whichever media
+  the browser evaluates, the chrome matches the page) and restores the
+  media-scoped originals on 'system'.
+- **`app/pages/settings.vue`** — the Appearance card leads the page
+  (theme is the most commonly reached device preference): an exclusive
+  three-pill row (System / Light / Dark) using the map/itinerary day
+  filter conventions — `role="group"` + `aria-pressed`, filled pill for
+  the active choice — `data-testid="theme-option-{system,light,dark}"`.
+  The page tagline now reads "Theme, device preferences, the install
+  entry and the guided tour."
+
+Tests: `tests/unit/theme.spec.ts` (new, 8) — storage round trip + the
+degrade-to-system table (missing / corrupt / throwing), the exhaustive
+class-decision table, and the chrome colors pinned to nuxt.config's
+declarations. `tests/e2e/pages.spec.ts` (+1) — OS emulated dark for the
+whole spec: System default follows it; forced Light drops `.dark` while
+the OS stays dark and repaints both metas #f5f5f5; forced Dark returns
+(both #0e0e0e); System restores the media-scoped originals; reload
+proves the stored preference wins over the dark OS before first paint
+and persists via localStorage.
+
+Visual pass: `scripts/visual-v2148.mjs` (production build, port 4180) —
+dark canvas on system+dark OS, light canvas after forcing Light on that
+same dark-OS context, dark again on Dark, light on a fresh light-OS
+context; meta contents logged at every step and confirmed by the
+pixel-level check of the four shots.
+
+Gates: lint 0 · typecheck 0 · vitest 240 passed / 52 skipped (232+8) ·
+build green · budget 172.9/300 KB gz (+0.3) · mocked Playwright 67
+passed + 10 env-gated (66+1).
+
+Deliverable: `download/pasyal-v2-14-8.zip`.
+
+---
+
+## Previous state — v2-14-7 (Balances: "Record a Payment" — What's it for? is strictly required, inline validation, 2026-12-05)
+
+The owner's brief (on top of the delivered v2-14-6 baseline), from field
+usage: "Base on pasyal-v2-14-6, I want to improve some UI/UX and
+functionality, base on my actual usage. Balances Page: 1. I think we need
+to have a form validation in 'Record a Payment' Modal, that require to
+select a to select or to have selected in 'What's it for?' field. because
+i tried to record a payment without a expenses selected, it record a
+payment and create new owns and owned record, and when i tried to record
+the payments, it create a loop bug that double the owns and owned value.
+remember to focus only on what task i gave you. update the project state
+after. name the latest zip file with pasyal-v2-14-7.zip"
+
+One fix, the balances page only — the record dialog
+(`app/pages/trips/[id]/balances.vue`); the engine is untouched:
+
+1. **"What's it for?" is ALWAYS required** — both branches of the empty
+   submit are refused:
+   - a pair WITH outstanding expenses, nothing picked: "Pick at least one
+     expense — a payment without one leaves the listed debts unsettled."
+     (the v2-14-4 rule, kept);
+   - a pair with NOTHING outstanding: "Nothing is outstanding between
+     them — there is no payment to record here." — the v2-14-4 escape
+     hatch ("a pair with NOTHING outstanding still records a general
+     payment", FR-SET-03's advance-payment entry) is REMOVED. Root cause
+     of the owner's doubling: a general payment inserts unlinked;
+     `pairwiseDebts` subtracts it from a ZERO cell, flipping the pair
+     into a phantom reverse debt ("B owes A" from nothing — the "new owns
+     and owned record"). Recording that phantom away opened the same
+     empty dropdown ("Nothing outstanding — general payment") and minted
+     the OPPOSITE phantom — each "fix" doubled the owes/owed records.
+     With the hatch closed the loop can neither start nor continue.
+     FR-SET-03's advance-payment path is now an owner-directed spec
+     deviation (the recording entries that remain: the drill-down pair
+     rows and the expenses-list per-expense buttons, all
+     expense-linked); stray general payments already in a trip's history
+     still render and can be DELETED from the Payments history — that
+     deletion, not another recording, is the cleanup for the owner's
+     existing doubled records.
+2. **The validation is now visible — INLINE inside the dialog.** The old
+   writes went to the page-level `actionError`, which renders BEHIND the
+   modal overlay: no refusal was ever seen while recording (the owner's
+   "we need to have a form validation in the Modal" — it existed in
+   logic, invisibly). A new `recordFormError` ref renders under the
+   "What's it for?" field (`role="alert"`, `data-testid="record-error"`),
+   cleared on open, on From/To change, and on any selection change; the
+   dialog's other guards (offline, pair, note) and the translated
+   PGRST204 insert error render inline too. The dropdown's empty state
+   copy and the closed trigger label dropped the "general payment"
+   wording ("Nothing outstanding between them"), and the PGRST204
+   message no longer advises clearing "What's it for?" (that path is
+   gone). The dead manual-amount / no-purpose insert branch was removed
+   with the hatch — every recorded row now carries its exact expense
+   link, so the v2-14-2 "don't send purpose columns when unset" concern
+   narrows to the note column.
+
+Gates re-run on the final tree: lint 0 · typecheck 0 · vitest 232
+passed / 52 skipped (unchanged — the engine and its unit tests are
+untouched) · build green · budget 172.6/300 KB (±0.0 KB) · mocked
+Playwright 66 passed + 10 env-gated (65 + 1 new spec: the phantom-debt
+loop — a stray general payment seeded exactly like the owner's state,
+the phantom "Ben owes Ella ₱100" it shows, the row's Record button
+opening that pair, and the empty submit refused inline with nothing
+posted, plus the with-options refusal branch; the new test was first run
+against the reverted v2-14-4 guard and fails at exactly the missing
+inline refusal, then passes with the fix; the v2-14-1 no-purpose
+regression now asserts the refusal instead of the insert, and the
+v2-14-4 refusal assertion targets the in-dialog record-error). The
+sandbox recycle wiped Playwright's browser cache again — reinstalled
+with `npx playwright install chromium` before the run. Visual review on
+the production build via `scripts/visual-v2147.mjs` (390px: the inline
+"Pick at least one expense…" refusal under the field, the
+nothing-outstanding pair's inline refusal, the empty dropdown's copy;
+screenshots in /tmp/v2147-shots).
+
+The tree had been reverted to an old snapshot by a sandbox recycle —
+restored from `download/pasyal-v2-14-6.zip` and file-diff verified
+before the work (diff vs the v2-14-6 zip = `balances.vue` +
+`pages.spec.ts` + `scripts/visual-v2147.mjs` (new) + this doc). Owner
+action still open from v2-14-1: `supabase db push` for the purpose
+columns.
+
+Shipped as `pasyal-v2-14-7.zip`.
+
+---
+
+## Previous state — v2-14-6 (Map: the day filter labels by position like the itinerary page, 2026-12-05)
+
+The owner's brief (on top of the delivered v2-14-5 baseline), from field
+usage: "Base on pasyal-v2-14-5, I want to improve some UI/UX and
+functionality, base on my actual usage. Map Page: 1. Related to
+pasyal-v2-14-5 'Day renumbering' and 'Ordered numbering' resolution, fix
+also the day filter. remember to focus only on what task i gave you.
+update the project state after. name the latest zip file with
+pasyal-v2-14-6.zip"
+
+One fix, the map page only — it closes the "known follow-up" v2-14-5
+recorded as deliberately out of scope:
+
+1. **The day-filter pills label by POSITION, not stored day_index**
+   (`app/pages/trips/[id]/map.vue`). Root cause, identical to the
+   itinerary page's v2-14-5 fix 1: a day delete is a direct
+   `itinerary_days` delete and the trips-sync trigger that renumbers
+   day_index only fires on trip inserts/updates, so the survivors' stored
+   index goes stale — after Day 1 was deleted the map's pills kept
+   reading "Day 2..5" while the itinerary page's cards (v2-14-5) read
+   Day 1..4. Days load ordered by day_index, so the position in that
+   list is the same contiguous rank the itinerary cards label by; a new
+   `dayPositionById` computed builds the id → position map once and every
+   pill renders `dayLabel(position)`. No migration, no DB change.
+2. **The pin numbers needed no change** — v2-14-5 fix 2's reference
+   order was already the map's own (both pages sort items by the same
+   (day_index, sort_order, id) comparator), so after the same delete the
+   lone located stop already renumbered in step with the itinerary rows;
+   verified, not touched.
+
+Gates re-run on the final tree: lint 0 · typecheck 0 · vitest 232
+passed / 52 skipped (unchanged) · build green · budget 172.6/300 KB
+(±0.0 KB) · mocked Playwright 65 passed + 10 env-gated (64 + 1 new spec:
+the post-delete map — only the old Day 2 row with its STALE day_index
+and cascaded items — its pill reads "Day 1" with no "Day 2" left, the
+lone located stop renumbers to 2 matching its itinerary row, and
+clicking the relabeled pill still filters that day; the test was first
+run against the pre-fix label expression and fails at exactly the
+missing "Day 1" pill, then passes with the fix). Playwright's browser
+cache had been wiped by the sandbox recycle — reinstalled with
+`npx playwright install chromium` before the run. Visual review on the
+production build via `scripts/visual-v2146.mjs` (normal-state pills
+"All days / Day 1 / Day 2" with markers 1-2-4; post-delete pills
+"All days / Day 1" with the lone marker renumbered to 2; screenshots in
+/tmp/v2146-shots).
+
+The tree had been reverted to an old snapshot by a sandbox recycle —
+restored from `download/pasyal-v2-14-5.zip` and file-diff verified
+before the work (diff vs the v2-14-5 zip = `map.vue` + `pages.spec.ts` +
+`scripts/visual-v2146.mjs` (new) + this doc). Owner action still open
+from v2-14-1: `supabase db push` for the purpose columns.
+
+Shipped as `pasyal-v2-14-6.zip`.
+
+---
+
+## Previous state — v2-14-5 (Itinerary: day renumbering, ordered numbers, line icons, one-row pills, no Day select, 2026-12-05)
+
+The owner's brief (on top of the delivered v2-14-4 baseline), from field
+usage: "Base on pasyal-v2-14-4, I want to improve some UI/UX and
+functionality, base on my actual usage. Itinerary Page: 1. i have 5 days,
+when i delete the Day 1, the Day 2 should be now the Day 1, but it still
+the Day1. 2. Then numbering of itinerary is not in order when i add new
+and got rumble the numbering order sometimes. 3. use the same sets of
+icon line in expenses page for consistency. 4. make the "Open Booking"
+and "Open in Maps" in row in one line. 5. in "Add itinerary item" modal,
+remove the day selection, because when you add the item in Day Itinerary
+Card, you already know on what day you adding a new itinerary. remember
+to focus only on what task i gave you. update the project state after.
+name the latest zip file with pasyal-v2-14-5.zip"
+
+All five delivered, itinerary page only (+ the shared lib and its tests):
+
+1. **Day labels follow the card's POSITION, not the stored day_index**
+   (`app/pages/trips/[id]/itinerary/index.vue`). Root cause: removing a
+   day is a direct `itinerary_days` delete; the trips-sync trigger that
+   renumbers day_index only fires on trip inserts/updates, so Postgres
+   keeps the gap and every remaining day kept its old label ("Day 2..5"
+   after Day 1 went). Days load ordered by day_index, so the display
+   position is always the contiguous rank the owner expects — the card
+   header, the day-filter pills and the remove-day aria-label now all use
+   it; deleting Day 1 really does relabel the old Day 2 as Day 1. No
+   migration, no DB change (still avoiding one while v2-14-1's push is
+   open). Known follow-up, deliberately out of scope: the MAP tab's day
+   chips still label by stored day_index, so after a manual day delete
+   they read one higher than the itinerary page until the next trip edit
+   re-syncs the indexes.
+2. **Item numbers follow the full itinerary order (day, then sort)** —
+   the exact order the map already numbers its pins. Root cause of the
+   "rumble": the circle number was `items.indexOf(item) + 1` over a list
+   loaded globally ordered by (sort_order, id) — sort_order is per-day,
+   so the sort interleaved days and uuids made the numbers jump within a
+   day whenever anything was added (and quietly disagreed with the map's
+   pins, whose order was already (day, sort)). A new `itemNumbers`
+   computed sorts by (day_index, sort_order, id) — identical tie-breaks
+   to the map page — so the numbers read monotonically down the page and
+   a row always agrees with its pin. The badge gained
+   `data-testid="item-number"` so the e2e pins it.
+3. **The page's icons are the expenses page's line-icon family** — the
+   emoji set is gone. `app/lib/itinerary.ts` now exports
+   `ITEM_CATEGORY_ICON_PATHS` (24×24 viewBox, stroked, lucide-style):
+   transport / lodging / food / shopping / other reuse the expenses
+   `CATEGORY_ICON_PATHS` EXACTLY (unit-pinned by literal so a silent
+   divergence on either page fails a test); activity / beach /
+   sightseeing / none are new sets drawn by the same rules; unknown
+   values fall back to the other/package set like expenses does. The
+   item row renders the category icon as an inline stroked SVG
+   (`role="img"` with the category label, matching the expenses tiles'
+   accessibility), and UNCATEGORIZED items show no icon (FR-ITN-11 keeps
+   the icon optional — `categoryIcon`'s old 📌 is gone with
+   `categoryLabel` replacing it). The time/location lines swapped 🕒📍 for
+   clock/pin line icons and the edit/delete buttons' ✏️🗑 for
+   pencil/trash. The two link pills became TEXT-ONLY compact chips
+   (11px): the content column is ~212px on phones (number circle + action
+   buttons flank it), and label-plus-icon pills measure past it — a
+   text-only row action is exactly the expenses page's own "Record
+   payment" style, and the two chips fit side by side with ~18px slack
+   (measured: one 26px row at 390px; narrower viewports wrap gracefully).
+   The form's category `<select>` shows labels only (native options
+   cannot render SVG, and the expenses form already shows labels only
+   there).
+4. **"Open booking" and "Open in Maps" sit in ONE row** — both pills are
+   children of a single `flex flex-wrap` line (gap-1.5, compact 11px
+   chips) instead of two stacked anchors; measured as one 26px row at
+   390px, and on narrower screens they wrap instead of stretching.
+5. **The add-item dialog has no Day select** — the day is the card you
+   tapped "+ Add item" on (`initial-day-id`), and an edit keeps the
+   item's day; `ItineraryItemForm` dropped the `days` prop and the field.
+   Consequence, recorded as the owner's explicit call: moving an item
+   BETWEEN days is no longer reachable (FR-ITN-04's within-day reorder
+   via the ↑/↓ buttons is unchanged).
+
+Gates re-run on the final tree: lint 0 · typecheck 0 · vitest 232
+passed / 52 skipped (231 + 1: the category assertions became line-icon
+path/label assertions, plus a new label-fallback case) · build green ·
+budget 172.6/300 KB (±0.0 KB) · mocked Playwright 64 passed + 10
+env-gated (63 + 1 new spec: the post-delete state — only the old Day 2
+row with its STALE day_index and cascaded items — renders as "Day 1"
+with items renumbered 1-2 and no filter row; the existing itinerary spec
+now pins the four circle numbers 1-4 and the line-icon/img assertions,
+and the form spec asserts the Day field is absent). Playwright's
+browser cache had been wiped by the sandbox recycle — reinstalled with
+`npx playwright install chromium` before the run. Visual review on the
+production build via `scripts/visual-v2145.mjs` (screenshots + geometry:
+two day cards with ordered numbers 1-4 and line icons, the dialog with
+no Day field, and the post-delete single "Day 1" card; the pill row
+measured one line at 390px).
+
+The tree had been reverted to an old snapshot by a sandbox recycle —
+restored from `download/pasyal-v2-14-4.zip` and file-diff verified
+before the work (diff vs the v2-14-4 zip = `lib/itinerary.ts` +
+`itinerary/index.vue` + `ItineraryItemForm.vue` + `itinerary.spec.ts` +
+`pages.spec.ts` + `scripts/visual-v2145.mjs` (new) + this doc). Owner
+action still open from v2-14-1: `supabase db push` for the purpose
+columns.
+
+Shipped as `pasyal-v2-14-5.zip`.
+
+---
+
+## Previous state — v2-14-4 (Balances: the payment purpose is required + multi-select with auto-total, 2026-12-05)
 
 The owner's brief (on top of the delivered v2-14-3 baseline), from field
 testing: "Base on pasyal-v2-14-3, here is my observation and need to

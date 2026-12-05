@@ -690,23 +690,23 @@ test('recording a payment can name the expense and add a note (v2-14-1)', async 
   // v2-14-2 regression (the owner's 400): a payment with NO purpose must
   // not send the purpose columns AT ALL — sending nulls made PostgREST
   // reject the whole insert on any database without the v2-14-1 columns.
-  // v2-14-4: Ella and Ben have NOTHING outstanding between them, so the
-  // purpose stays legitimately empty — the only pair shape that still
-  // records a general payment.
+  // v2-14-7: the no-purpose insert is no longer reachable from the dialog
+  // — Ella and Ben have NOTHING outstanding between them, and a payment
+  // recorded there is exactly what minted the owner's phantom owes/owed
+  // records (see the dedicated v2-14-7 test below).
   await page.getByRole('button', { name: 'Record a payment' }).click()
   await page.getByLabel('From').selectOption({ label: 'Ella' })
   await page.getByLabel('To').selectOption({ label: 'Ben' })
-  await expect(page.getByTestId('expense-multi')).toContainText('Nothing outstanding')
+  await expect(page.getByTestId('expense-multi')).toContainText('Nothing outstanding between them')
   await page.getByLabel('Amount', { exact: true }).fill('100')
   await page.getByRole('button', { name: 'Record payment' }).click()
-  await expect(
-    page.locator('div.rounded-lg.border, div.rounded-xl.border', { hasText: 'Ella paid Ben' }).filter({
-      hasText: '₱100.00',
-    }),
-  ).toBeVisible({ timeout: 10_000 })
-  expect(postedSettlements[1]?.expense_id).toBeUndefined()
-  expect(postedSettlements[1]?.note).toBeUndefined()
-  expect(postedSettlements[1]?.amount_base_minor).toBe(10_000)
+  // The submit is refused INLINE, in the dialog (v2-14-7) — no insert.
+  await expect(page.getByTestId('record-error')).toContainText(
+    'Nothing is outstanding between them',
+  )
+  await expect(page.getByRole('dialog')).toBeVisible()
+  expect(postedSettlements.length).toBe(1)
+  await page.getByRole('button', { name: 'Cancel' }).click()
 })
 
 test('the expense detail offers to pay only that expense (v2-14-1)', async ({ page }) => {
@@ -875,7 +875,9 @@ test('one payment can settle several expenses at once (v2-14-4)', async ({ page 
   // required-field validation to let the submit through at all.)
   await page.getByLabel('Amount', { exact: true }).fill('8000')
   await page.getByRole('button', { name: 'Record payment' }).click()
-  await expect(page.getByRole('alert')).toContainText('Pick at least one expense')
+  // v2-14-7: the refusal renders INLINE in the dialog (it used to land in
+  // the page-level actionError behind the modal overlay, never seen).
+  await expect(page.getByTestId('record-error')).toContainText('Pick at least one expense')
 
   // Select both — the amount totals them automatically.
   await page.getByTestId('expense-multi').click()
@@ -909,6 +911,86 @@ test('one payment can settle several expenses at once (v2-14-4)', async ({ page 
   const drill = page.getByRole('dialog')
   await expect(drill.getByText('Who Ben owes')).toBeVisible()
   await expect(drill.getByText('Nobody — nothing to pay.')).toBeVisible()
+})
+
+// v2-14-7 (owner report): recording a payment with NOTHING selected — the
+// v2-14-4 escape hatch for a pair with nothing outstanding — minted a
+// phantom reverse debt (a general payment subtracts from a zero pairwise
+// cell), and recording the phantom away minted its opposite each time —
+// the "loop bug that double the owns and owned value". The dialog now
+// refuses the empty submit INLINE, so the loop cannot start or continue.
+// This test replays the owner's exact mid-loop state: a stray general
+// payment already sits in the history, the phantom debt it shows, and the
+// attempt to record it away is blocked.
+test('an empty "What\'s it for?" can never record — the phantom-debt loop is blocked (v2-14-7)', async ({
+  page,
+}) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  // The stray payment the owner already recorded: Ella paid Ben ₱100 with
+  // no expense link (nothing is outstanding between them in the §6.6
+  // dataset) — the phantom maker.
+  mockSettlements.push({
+    id: '00000000-0000-4000-8000-0000000000c7',
+    trip_id: TRIP_ID,
+    from_member_id: M.ella,
+    to_member_id: M.ben,
+    amount_base_minor: 10000,
+    status: 'confirmed',
+    created_at: '2026-03-05T00:00:00Z',
+    confirmed_at: '2026-03-05T01:00:00Z',
+    expense_id: null,
+    note: null,
+  })
+  await signInWithTrip(page, `/trips/${TRIP_ID}/balances`, mockTripDetailFull)
+
+  // The phantom the stray payment shows: "Ben owes Ella ₱100" — a debt
+  // that exists only because the unlinked payment flipped the zero cell.
+  await page.getByRole('button', { name: 'Ella' }).click()
+  const drill = page.getByRole('dialog')
+  const owesElla = drill.getByText('Who owes Ella')
+  await expect(owesElla).toBeVisible()
+  await expect(
+    drill.locator('li').filter({ hasText: 'Ben' }).filter({ hasText: '₱100.00' }),
+  ).toBeVisible()
+
+  // The owner's next move — record the phantom away from its row.
+  await drill
+    .locator('li')
+    .filter({ hasText: 'Ben' })
+    .filter({ hasText: '₱100.00' })
+    .getByRole('button', { name: 'Record', exact: true })
+    .click()
+  await expect(page.getByLabel('From')).toHaveValue(M.ben)
+  await expect(page.getByLabel('To')).toHaveValue(M.ella)
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('100.00')
+
+  // Nothing is outstanding between them — the old dialog offered the same
+  // "general payment" hole here, and each recording minted the opposite
+  // phantom (the doubling loop). Now: refused, inline, nothing posted.
+  await expect(page.getByTestId('expense-multi')).toContainText('Nothing outstanding between them')
+  await page.getByRole('button', { name: 'Record payment' }).click()
+  await expect(page.getByTestId('record-error')).toContainText(
+    'Nothing is outstanding between them — there is no payment to record here.',
+  )
+  // The dialog stays open with its fields (the drill-down sits behind it).
+  await expect(page.getByLabel('From')).toHaveValue(M.ben)
+  await expect(page.getByLabel('To')).toHaveValue(M.ella)
+  expect(postedSettlements).toHaveLength(0)
+
+  // The other refusal branch: a pair WITH outstanding expenses, nothing
+  // picked — the v2-14-4 rule, now inline in the dialog too.
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  // Close the drill-down behind it, then enter from the generic entry.
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('Who owes Ella')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Record a payment' }).click()
+  await page.getByLabel('From').selectOption({ label: 'Ben' })
+  await page.getByLabel('To').selectOption({ label: 'Ana' })
+  await page.getByLabel('Amount', { exact: true }).fill('4800')
+  await page.getByRole('button', { name: 'Record payment' }).click()
+  await expect(page.getByTestId('record-error')).toContainText('Pick at least one expense')
+  expect(postedSettlements).toHaveLength(0)
 })
 
 test('a regular member records only their own payments (v2-14-3)', async ({ page }) => {
@@ -1084,8 +1166,33 @@ test('the itinerary shows days, ordered items, edited-by and maps links (UI-10, 
   await expect(page.getByText('Flight to Puerto Princesa')).toBeVisible()
   // v2.10-3 (D45): Time and Location are separate card rows now.
   await expect(page.getByText('09:00 – 14:00')).toBeVisible()
-  await expect(page.getByText('📍 Puerto Princesa Airport')).toBeVisible()
-  await expect(page.getByText('🚗 Flight to Puerto Princesa').first()).toBeVisible()
+  await expect(page.getByText('Puerto Princesa Airport')).toBeVisible()
+  // v2-14-5: the category icons are the expenses page's line-icon family
+  // (stroked SVG, role=img with the category label as its name) — the
+  // emoji set is gone, and uncategorized items render no icon at all.
+  const flightCard = page.locator('[data-item-title="Flight to Puerto Princesa"]')
+  await expect(flightCard.getByRole('img', { name: 'Transport' })).toBeVisible()
+  await expect(
+    page.locator('[data-item-title="Island hopping Tour A"]').getByRole('img', { name: 'Activity' }),
+  ).toBeVisible()
+  await expect(
+    page.locator('[data-item-title="Nacpan beach day"]').getByRole('img', { name: 'Beach' }),
+  ).toBeVisible()
+  await expect(page.locator('[data-item-title="Beach chill (no spot)"]').getByRole('img')).toHaveCount(0)
+
+  // v2-14-5 fix 2: the circle numbers follow the FULL itinerary order
+  // (day, then sort) — the same order the map numbers its pins below
+  // — so they read in order and a row always agrees with its pin.
+  await expect(flightCard.getByTestId('item-number')).toHaveText('1')
+  await expect(
+    page.locator('[data-item-title="Island hopping Tour A"]').getByTestId('item-number'),
+  ).toHaveText('2')
+  await expect(
+    page.locator('[data-item-title="Beach chill (no spot)"]').getByTestId('item-number'),
+  ).toHaveText('3')
+  await expect(
+    page.locator('[data-item-title="Nacpan beach day"]').getByTestId('item-number'),
+  ).toHaveText('4')
 
   // "Open in Maps" deep link (FR-ITN-09) and booking link (FR-ITN-11).
   // v2.4 fix (restored in v2.6.1): the anchor must bind the universal web
@@ -1108,7 +1215,8 @@ test('the itinerary shows days, ordered items, edited-by and maps links (UI-10, 
   // Open booking → Open in Maps → Edited by, one line per fact, every
   // info line clamped at 3 lines. The flight card carries the first four
   // rows, the hopping card the last three (no mock card has all seven).
-  const flightCard = page.locator('[data-item-title="Flight to Puerto Princesa"]')
+  // (flightCard was declared near the top for the v2-14-5 number/icon
+  // assertions — same locator, one declaration.)
   const flightText = await flightCard.innerText()
   const flightRows = [
     'Flight to Puerto Princesa',
@@ -1450,7 +1558,7 @@ test('the chrome keeps the v2-13-2 shadow contract and the trip header grid (v2.
   expect(shadowList(shadows.bar)).toContain(',')
 })
 
-test('the add-item form renders place search, the day select and the pin map (UI-11, FR-ITN-03)', async ({
+test('the add-item form renders place search and the pin map, with no day select (UI-11, FR-ITN-03)', async ({
   page,
 }) => {
   await signInWithItinerary(page, `/trips/${TRIP_ID}/itinerary`)
@@ -1466,11 +1574,121 @@ test('the add-item form renders place search, the day select and the pin map (UI
   // Place search box (FR-MAP-03) and the pin-drop alternative (FR-ITN-03).
   await expect(dialog.getByLabel('Location (optional)', { exact: false })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Drop a pin on the map' })).toBeVisible()
-  // Day select lists the generated days (FR-ITN-01/04 move-between-days).
-  await expect(dialog.getByLabel('Day').locator('option')).toHaveText([
-    'Day 1 · 2026-03-01',
-    'Day 2 · 2026-03-02',
-  ])
+  // v2-14-5 (owner request): the Day select is GONE — the dialog was
+  // opened from a day card, so the destination day is already known and
+  // the field would only invite mistakes.
+  await expect(dialog.getByLabel('Day')).toHaveCount(0)
+  await expect(dialog.locator('#item-day')).toHaveCount(0)
+})
+
+// v2-14-5 fix 1 (owner report): "i have 5 days, when i delete the Day 1,
+// the Day 2 should be now the Day 1". Removing a day is a direct
+// itinerary_days delete — the trips-sync trigger that renumbers day_index
+// only fires on trip inserts/updates, so the stored index keeps its gap
+// (Day 2 stays day_index 1). The labels follow the card's POSITION now,
+// so the surviving day reads Day 1, its items renumber from 1-2, and the
+// day-filter pill agrees.
+test('after the first day is deleted the next day becomes Day 1 (v2-14-5)', async ({ page }) => {
+  await signInWithItinerary(page, `/trips/${TRIP_ID}/itinerary`)
+  await expect(page.getByRole('heading', { name: 'Day 1' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Day 2' })).toBeVisible()
+
+  // Day 1 is deleted elsewhere (empty-day-only guard) — simulate the
+  // post-delete server state: only the OLD Day 2 row remains, with its
+  // STALE day_index (1) exactly as Postgres leaves it, and Day 1's items
+  // are gone with the day (the FK cascades).
+  await page.unroute('**/*')
+  await page.route('**/*', async (route) => {
+    const url = route.request().url()
+    if (url.includes('/rest/v1/itinerary_days')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([mockDays[1]]),
+      })
+      return
+    }
+    if (url.includes('/rest/v1/itinerary_items')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(mockItineraryItems.filter((i) => i.day_id === D2)),
+      })
+      return
+    }
+    await mockTripDetailWithItinerary(route)
+  })
+  await page.reload()
+
+  // The surviving day card reads Day 1 (by position, not the stale index).
+  await expect(page.getByRole('heading', { name: 'Day 1' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Day 2' })).toHaveCount(0)
+  // Its date is still the old Day 2's date (Mon, Mar 2) — only the label
+  // renumbers, not the underlying plan.
+  await expect(page.getByText('Mar 2')).toBeVisible()
+  // One day left, so the day-filter clip line is gone (it renders from
+  // two days up — nothing left to segment).
+  await expect(page.getByRole('group', { name: 'Filter itinerary by day' })).toHaveCount(0)
+  // And the items renumber from 1 within the surviving day.
+  await expect(
+    page.locator('[data-item-title="Beach chill (no spot)"]').getByTestId('item-number'),
+  ).toHaveText('1')
+  await expect(
+    page.locator('[data-item-title="Nacpan beach day"]').getByTestId('item-number'),
+  ).toHaveText('2')
+})
+
+// v2-14-6 (owner report): the map's day filter must agree with the
+// itinerary page's v2-14-5 day renumbering — the pills kept labeling by
+// the STALE stored day_index, so after Day 1 was deleted the surviving
+// day still read "Day 2" here while the itinerary page's cards read
+// "Day 1". The pills label by POSITION now, the pin numbers already
+// followed the full itinerary order (v2-14-5 fix 2), and clicking the
+// relabeled pill still filters by that day.
+test('the map day filter relabels after the first day is deleted (v2-14-6)', async ({ page }) => {
+  await signInWithItinerary(page, `/trips/${TRIP_ID}/map`)
+  const dayFilter = page.getByRole('group', { name: 'Filter markers by day' })
+  await expect(dayFilter.getByRole('button', { name: 'Day 1' })).toBeVisible()
+  await expect(dayFilter.getByRole('button', { name: 'Day 2' })).toBeVisible()
+
+  // Post-delete server state, registered AFTER the blanket handler so
+  // these specific endpoints win the match (the v2.13-6 pattern): only
+  // the OLD Day 2 row remains with its STALE day_index (1) exactly as
+  // Postgres leaves it, and Day 1's items are gone with the day (the
+  // FK cascades). Then a reload refetches through them.
+  await page.route('**/rest/v1/itinerary_days*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([mockDays[1]]),
+    })
+  })
+  await page.route('**/rest/v1/itinerary_items*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(mockItineraryItems.filter((i) => i.day_id === D2)),
+    })
+  })
+  await page.reload()
+
+  // The surviving day's pill reads Day 1 (by position, not the stale
+  // index) — the filter agrees with the itinerary page's cards, and
+  // Day 2 is gone.
+  await expect(dayFilter.getByRole('button', { name: 'Day 1' })).toBeVisible()
+  await expect(dayFilter.getByRole('button', { name: 'Day 2' })).toHaveCount(0)
+
+  // The pins renumber with the full itinerary (v2-14-5 fix 2): the old
+  // Day 2's lone located stop is now number 2 (after the unlocated
+  // "Beach chill"), matching its number in the day view.
+  await expect(page.locator('.pasyal-marker')).toHaveCount(1, { timeout: 15_000 })
+  await expect(page.locator('.pasyal-marker').first()).toContainText('2')
+
+  // The relabeled pill still filters: it selects the surviving day and
+  // that day's marker stays on the canvas.
+  await dayFilter.getByRole('button', { name: 'Day 1' }).click()
+  await expect(page.locator('.pasyal-marker')).toHaveCount(1)
+  await expect(page.locator('.pasyal-marker').first()).toContainText('2')
 })
 
 test('place search results appear on the first try (v2.4 fix, FR-MAP-03)', async ({ page }) => {
@@ -1511,8 +1729,10 @@ test('place search results appear on the first try (v2.4 fix, FR-MAP-03)', async
   await place.fill('Nacpan')
 
   // No refocus, no second click: the listbox appears by itself once the
-  // debounced search (300 ms) resolves. (Scoped to the listbox — the Day
-  // <select> also exposes hidden role=option elements.)
+  // debounced search (300 ms) resolves. (Scoped to the listbox for
+  // precision; the form's only <select> — the category — never renders
+  // role=option elements until opened, and the Day select is gone since
+  // v2-14-5.)
   const option = dialog.getByRole('listbox').getByRole('option').first()
   await expect(option).toBeVisible({ timeout: 10_000 })
   await expect(option).toContainText('Nacpan Beach')
@@ -1747,6 +1967,74 @@ test('demo mode in settings adds clearly-labelled simulated pins that never touc
   // v2.13-4: the demo legend chip went with the legend row; the pins
   // themselves still carry the "· Demo" label (checked above).
   await expect(page.getByText('Demo members (simulated)')).toHaveCount(0)
+})
+
+test('the Appearance setting forces and remembers the app theme (v2-14-8)', async ({
+  page,
+}) => {
+  // The OS is emulated DARK for the whole spec, so "system" resolving to
+  // the dark scheme is observable, and a forced Light visibly disagrees
+  // with the OS — the exact combination the owner asked to control.
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await signInMocked(page)
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await expect(page).toHaveURL(/\/settings$/)
+
+  const darkOnHtml = /(^|\s)dark(\s|$)/
+  // Default (nothing stored): "System" is active and follows the dark OS.
+  await expect(page.getByTestId('theme-option-system')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('theme-option-light')).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.locator('html')).toHaveClass(darkOnHtml)
+
+  // Forced Light: the class drops even though the OS stays dark, and the
+  // browser-chrome meta tags repaint to the light surface.
+  await page.getByTestId('theme-option-light').click()
+  await expect(page.locator('html')).not.toHaveClass(darkOnHtml)
+  await expect(page.getByTestId('theme-option-light')).toHaveAttribute('aria-pressed', 'true')
+  expect(
+    await page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll('meta[name="theme-color"]'),
+        (m) => m.getAttribute('content'),
+      ),
+    ),
+  ).toEqual(['#f5f5f5', '#f5f5f5'])
+
+  // Forced Dark: the class returns.
+  await page.getByTestId('theme-option-dark').click()
+  await expect(page.locator('html')).toHaveClass(darkOnHtml)
+  expect(
+    await page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll('meta[name="theme-color"]'),
+        (m) => m.getAttribute('content'),
+      ),
+    ),
+  ).toEqual(['#0e0e0e', '#0e0e0e'])
+
+  // Back to System: the OS wins again — dark, and the media-scoped
+  // meta contents are restored.
+  await page.getByTestId('theme-option-system').click()
+  await expect(page.locator('html')).toHaveClass(darkOnHtml)
+  expect(
+    await page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll('meta[name="theme-color"]'),
+        (m) => m.getAttribute('content'),
+      ),
+    ),
+  ).toEqual(['#f5f5f5', '#0e0e0e'])
+
+  // Remembered: choose Light, reload — the plugin reads the stored
+  // preference before first paint, so the app stays light on a dark OS
+  // with no flash-of-wrong-theme assertion needed beyond the class.
+  await page.getByTestId('theme-option-light').click()
+  await page.reload()
+  await expect(page.getByTestId('theme-option-light')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('html')).not.toHaveClass(darkOnHtml)
+  expect(await page.evaluate(() => window.localStorage.getItem('pasyal:theme-preference'))).toBe(
+    'light',
+  )
 })
 
 // ══════════════════════════════════════════════════════════════════════

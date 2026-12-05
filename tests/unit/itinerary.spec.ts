@@ -7,9 +7,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   ITEM_CATEGORIES,
+  ITEM_CATEGORY_ICON_PATHS,
   addDays,
   buildGeoLinks,
-  categoryIcon,
+  categoryIconPaths,
+  categoryLabel,
   dayCount,
   dayLabel,
   formatDateShort,
@@ -95,12 +97,41 @@ describe('categories (FR-ITN-11)', () => {
     expect(values).toContain('')
   })
 
-  it('maps known values to icons and falls back for unknown/empty', () => {
-    expect(categoryIcon('food')).toBe('🍽️')
-    expect(categoryIcon('transport')).toBe('🚗')
-    expect(categoryIcon(null)).toBe('📌')
-    expect(categoryIcon('')).toBe('📌')
-    expect(categoryIcon('mystery')).toBe('📍')
+  // v2-14-5: the icons are line-icon path sets (the expenses page's
+  // family). The five categories both screens share reuse the expenses
+  // paths EXACTLY — pinned here by literal so a silent divergence on
+  // either page fails this test.
+  it('maps known values to line-icon path sets and falls back for unknown', () => {
+    expect(categoryIconPaths('food')).toEqual([
+      'M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2',
+      'M7 2v20',
+      'M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7',
+    ])
+    expect(categoryIconPaths('transport')).toEqual([
+      'M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2',
+      'M9 17h6',
+      'M5 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0',
+      'M15 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0',
+    ])
+    // Every category — including the itinerary-only ones — carries a
+    // non-empty set of plausible SVG path data.
+    for (const c of ITEM_CATEGORIES) {
+      const paths = ITEM_CATEGORY_ICON_PATHS[c.value]
+      expect(paths?.length, `icon paths for ${c.value || '(none)'}`).toBeGreaterThan(0)
+      for (const d of paths ?? []) expect(d).toMatch(/^M|m[0-9]/)
+    }
+    // Unknown/legacy values fall back to the other/package set.
+    expect(categoryIconPaths('mystery')).toBe(ITEM_CATEGORY_ICON_PATHS.other)
+    // Null/'' are the same neutral set (the day view renders no icon).
+    expect(categoryIconPaths(null)).toBe(ITEM_CATEGORY_ICON_PATHS[''])
+    expect(categoryIconPaths('')).toBe(ITEM_CATEGORY_ICON_PATHS[''])
+  })
+
+  it('labels known values and falls back to Other for unknown', () => {
+    expect(categoryLabel('food')).toBe('Food')
+    expect(categoryLabel(null)).toBe('None')
+    expect(categoryLabel('')).toBe('None')
+    expect(categoryLabel('mystery')).toBe('Other')
   })
 })
 

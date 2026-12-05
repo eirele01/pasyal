@@ -9,29 +9,93 @@
 
 // ── Categories (FR-ITN-11: optional category icon) ─────────────────────
 
+// v2-14-5 (owner request): the category icons moved from emoji to the SAME
+// line-icon family the expenses page uses for its category tiles (24×24
+// viewBox, stroked, lucide-style). The five categories both pages share
+// (transport, lodging, food, shopping, other) reuse the expenses paths
+// EXACTLY, so the two screens read as one system; the itinerary-only ones
+// (activity, beach, sightseeing, none) follow the same drawing rules.
+// The form's <select> shows labels only — a native option list cannot
+// render SVG, and the expenses form already shows labels only there.
+
 export interface ItemCategory {
   value: string
   label: string
-  icon: string
 }
 
 /** Ordered list shown in the item form; '' means "no category". */
 export const ITEM_CATEGORIES: ItemCategory[] = [
-  { value: '', label: 'None', icon: '📌' },
-  { value: 'transport', label: 'Transport', icon: '🚗' },
-  { value: 'lodging', label: 'Lodging', icon: '🏨' },
-  { value: 'food', label: 'Food', icon: '🍽️' },
-  { value: 'activity', label: 'Activity', icon: '🤿' },
-  { value: 'beach', label: 'Beach', icon: '🏖️' },
-  { value: 'shopping', label: 'Shopping', icon: '🛍️' },
-  { value: 'sightseeing', label: 'Sightseeing', icon: '📷' },
-  { value: 'other', label: 'Other', icon: '📍' },
+  { value: '', label: 'None' },
+  { value: 'transport', label: 'Transport' },
+  { value: 'lodging', label: 'Lodging' },
+  { value: 'food', label: 'Food' },
+  { value: 'activity', label: 'Activity' },
+  { value: 'beach', label: 'Beach' },
+  { value: 'shopping', label: 'Shopping' },
+  { value: 'sightseeing', label: 'Sightseeing' },
+  { value: 'other', label: 'Other' },
 ]
 
-/** Icon for a stored category value; unknown values fall back to 📍. */
-export function categoryIcon(category: string | null | undefined): string {
-  if (!category) return '📌'
-  return ITEM_CATEGORIES.find((c) => c.value === category)?.icon ?? '📍'
+/** The package/box set — the expenses page's "other" icon, reused as
+ *  this module's fallback for unknown category values. */
+const OTHER_PATHS: readonly string[] = [
+  'M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z',
+  'm3.3 7 8.7 5 8.7-5',
+  'M12 22V12',
+]
+
+/** Line-icon paths per category (24×24 viewBox, stroked, lucide-style). */
+export const ITEM_CATEGORY_ICON_PATHS: Record<string, readonly string[]> = {
+  transport: [
+    'M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2',
+    'M9 17h6',
+    'M5 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0',
+    'M15 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0',
+  ],
+  lodging: [
+    'M2 20v-8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8',
+    'M4 10V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4',
+    'M2 17h20',
+    'M6 8v2',
+    'M10 8v2',
+    'M14 8v2',
+    'M18 8v2',
+  ],
+  food: [
+    'M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2',
+    'M7 2v20',
+    'M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7',
+  ],
+  activity: [
+    'M8 3 4 11l4 8 4-8 4 8 4-8-4-8-4 8-4-8Z',
+    'M8 3l4 8',
+    'M16 3l-4 8',
+  ],
+  beach: [
+    'M22 12a10 10 0 1 0-20 0Z',
+    'M12 12v8a2 2 0 0 0 4 0',
+  ],
+  shopping: ['M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z', 'M3 6h18', 'M16 10a4 4 0 0 1-8 0'],
+  sightseeing: [
+    'M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z',
+    'M16 13a4 4 0 1 0-8 0a4 4 0 1 0 8 0',
+  ],
+  other: OTHER_PATHS,
+  /** Neutral pin — an uncategorized stop; the day view renders no icon. */
+  '': ['M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z', 'M12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z'],
+}
+
+/** Line-icon paths for a stored category value; unknown values fall back
+ *  to the other/package set, the same fallback the expenses page uses. */
+export function categoryIconPaths(category: string | null | undefined): readonly string[] {
+  const value = category ?? ''
+  return ITEM_CATEGORY_ICON_PATHS[value] ?? OTHER_PATHS
+}
+
+/** Label for a stored category value; unknown values fall back to "Other". */
+export function categoryLabel(category: string | null | undefined): string {
+  const value = category ?? ''
+  return ITEM_CATEGORIES.find((c) => c.value === value)?.label ?? 'Other'
 }
 
 // ── Dates and days (FR-ITN-01) ──────────────────────────────────────────

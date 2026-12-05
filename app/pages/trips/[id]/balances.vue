@@ -9,9 +9,8 @@
  *            owner, §9.3) — v2-14-1: optionally linked to the expense it
  *            is for, plus a free-text note; v2-14-4: the purpose is a
  *            REQUIRED multi-select (one row per expense) whenever
- *            anything is outstanding between the pair; v2-14-4: the purpose is a
- *            REQUIRED multi-select (one row per expense) whenever
- *            anything is outstanding between the pair
+ *            anything is outstanding between the pair; v2-14-7: ALWAYS
+ *            required — see the v2-14-7 note below
  * FR-SET-04  the recipient (or owner) confirms; unconfirmed payments show
  *            "awaiting confirmation"
  * FR-SET-05  "All settled" when every net balance is zero
@@ -65,8 +64,27 @@
  * may record a general payment (FR-SET-03's advance-payment entry stays
  * reachable). The note field's placeholder became "Reference
  * Transaction".
+ *
+ * v2-14-7 (owner-reported bug): recording a payment with NOTHING selected
+ * — the v2-14-4 escape hatch for a pair with nothing outstanding — was
+ * the hole behind the owner's doubling loop. A general payment inserts
+ * with no expense link; pairwiseDebts subtracts it from a cell that was
+ * zero, so the pair FLIPS into a phantom reverse debt ("B owes A" from
+ * nothing — the "new owns and owned record" the owner saw). Trying to
+ * record that phantom away hits the same empty dropdown — "Nothing
+ * outstanding — general payment" — and each "fix" mints the opposite
+ * phantom, doubling the owes/owed gross. Fixes: (1) "What's it for?" is
+ * now ALWAYS required — an empty submit is refused with an INLINE
+ * validation message inside the dialog (the old actionError rendered
+ * behind the modal overlay, where it was never seen — every dialog
+ * validation message, including the v2-14-4 one, was invisible); (2) the
+ * nothing-outstanding pair is refused too — there is no payment to
+ * record there — so the general-payment entry is gone from this dialog
+ * (FR-SET-03's advance-payment path is now an owner-directed spec
+ * deviation; existing stray general payments can still be deleted via
+ * the Payments history's delete action). The engine is untouched.
  */
-import { parseAmountToMinor, minorToInputValue } from '~/lib/expenses'
+import { minorToInputValue } from '~/lib/expenses'
 import { formatMoneyMinor, initialOf } from '~/lib/trips'
 import {
   OFFLINE_BLOCKED_MESSAGE,
@@ -312,6 +330,10 @@ const recordNote = ref('')
 const recording = ref(false)
 /** v2-14-4: open/closed state of the "What's it for?" dropdown panel. */
 const recordPickerOpen = ref(false)
+/** v2-14-7: the dialog's OWN validation error — rendered INLINE inside the
+ * dialog (the old writes went to the page-level actionError, which sits
+ * BEHIND the modal overlay and was never visible while recording). */
+const recordFormError = ref('')
 
 // v2.11: the shared online/offline state — settle-up actions are
 // online-only by design (atomic money writes, FR-PWA-04 scope note).
@@ -344,6 +366,7 @@ function openRecord(
       : [])
   recordNote.value = ''
   recordPickerOpen.value = false
+  recordFormError.value = ''
   recordOpen.value = true
 }
 
@@ -391,9 +414,12 @@ const selectedTotalMinor = computed(() =>
 const pickerTriggerLabel = computed(() => {
   const selected = selectedExpenseOptions.value
   if (!selected.length) {
+    // v2-14-7: "general payment" is gone — an empty pair has nothing to
+    // record (the old label advertised exactly the hole the owner fell
+    // through).
     return recordExpenseOptions.value.length
       ? 'Select expenses…'
-      : 'Nothing outstanding — general payment'
+      : 'Nothing outstanding between them'
   }
   const first = selected[0]
   if (selected.length === 1 && first) {
@@ -416,10 +442,19 @@ watch(selectedTotalMinor, (total) => {
   }
 })
 
-// Changing From/To drops selections that no longer apply to the new pair.
+// Changing From/To drops selections that no longer apply to the new pair
+// and clears the stale inline validation (v2-14-7) — the pair changed, so
+// the old error no longer applies.
 watch([recordFrom, recordTo], () => {
   const valid = new Set(recordExpenseOptions.value.map((o) => o.value))
   recordExpenseIds.value = recordExpenseIds.value.filter((id) => valid.has(id))
+  recordFormError.value = ''
+})
+
+// v2-14-7: touching the selection also clears the inline validation — the
+// user is answering the message.
+watch(recordExpenseIds, () => {
+  recordFormError.value = ''
 })
 
 // ── v2-14-4 multi-select dropdown plumbing ─────────────────────────────
@@ -463,9 +498,9 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocumentClickClose
 /**
  * PostgREST's raw PGRST204 ("Could not find the 'expense_id' column of
  * 'settlements' in the schema cache") tells the owner nothing. v2-14-2:
- * translate it into the actual fix — apply the v2-14-1 migration. Plain
- * payments (no purpose) record fine without it; purpose-linked ones need
- * the two new columns on the hosted database.
+ * translate it into the actual fix — apply the v2-14-1 migration. Purpose-
+ * linked payments (the only kind recordable since v2-14-7) need the two
+ * new columns on the hosted database.
  */
 function missingPurposeColumns(message: string): string | null {
   if (!/PGRST204|Could not find the '(expense_id|note)' column/.test(message)) return null
@@ -473,45 +508,48 @@ function missingPurposeColumns(message: string): string | null {
     'This database has not applied the v2-14-1 update yet (the settlement purpose columns), so a ' +
     'payment naming an expense cannot be saved. Apply ' +
     'supabase/migrations/20261204000000_v2141_settlement_purpose.sql (supabase db push), then record ' +
-    'it again — or clear "What\'s it for?" and save the payment without the link.'
+    'it again.'
   )
 }
 
 async function recordSettlement() {
+  // v2-14-7: every validation message of THIS dialog renders INLINE inside
+  // it (recordFormError) — the old writes went to the page-level actionError,
+  // which sits behind the modal overlay and was never visible while the
+  // dialog was open (the owner's report: "we need to have a form validation
+  // in the modal"). Cleared on open and whenever the pair/selection moves.
   // v2.11: the connection can drop while the dialog is open — the same
   // offline copy instead of a raw transport error.
   if (!online.value) {
-    actionError.value = OFFLINE_BLOCKED_MESSAGE
+    recordFormError.value = OFFLINE_BLOCKED_MESSAGE
     return
   }
   if (!recordFrom.value || !recordTo.value || recordFrom.value === recordTo.value) {
-    actionError.value = 'Pick who paid and who received.'
+    recordFormError.value = 'Pick who paid and who received.'
     return
   }
   const selected = selectedExpenseOptions.value
-  // v2-14-4 (owner): the purpose is REQUIRED whenever anything is
-  // outstanding — an unlinked "general" payment is exactly what kept the
-  // drill-down's expense list unsettled. Only a pair with NOTHING
-  // outstanding may record without the link (FR-SET-03's
-  // advance-payment entry stays reachable).
-  if (!selected.length && recordExpenseOptions.value.length) {
-    actionError.value = 'Pick at least one expense — a payment without one leaves the listed debts unsettled.'
+  // v2-14-7 (owner report): "What's it for?" is REQUIRED — ALWAYS, no
+  // escape hatch. The old v2-14-4 rule only demanded a selection while
+  // the pair had something outstanding; a pair with NOTHING outstanding
+  // still recorded an unlinked "general" payment, and that payment is
+  // exactly the one that flipped the pair into a phantom reverse debt
+  // (pairwiseDebts subtracts it from a zero cell) — the owner then tried
+  // to record the phantom away, hit the same empty dropdown, and minted
+  // the opposite phantom each time, doubling the owes/owed records.
+  // An empty pair now has nothing to record at all.
+  if (!selected.length) {
+    recordFormError.value = recordExpenseOptions.value.length
+      ? 'Pick at least one expense — a payment without one leaves the listed debts unsettled.'
+      : 'Nothing is outstanding between them — there is no payment to record here.'
     return
   }
-  let amountMinor = 0
-  if (selected.length) {
-    amountMinor = selectedTotalMinor.value
-  } else {
-    const parsed = parseAmountToMinor(recordAmountInput.value, currencyExponent.value)
-    if (parsed === null || parsed <= 0) {
-      actionError.value = 'Enter a positive amount (FR-SET-08).'
-      return
-    }
-    amountMinor = parsed
-  }
+  // The amount IS the selection's auto-total (v2-14-4), applied per row
+  // below — the manual-amount branch is gone with the general payment, no
+  // path reaches it anymore.
   const note = recordNote.value.trim()
   if (note.length > 140) {
-    actionError.value = 'Keep the note to 140 characters or fewer.'
+    recordFormError.value = 'Keep the note to 140 characters or fewer.'
     return
   }
 
@@ -527,32 +565,26 @@ async function recordSettlement() {
   // rejected the WHOLE insert with a 400 "Could not find the 'expense_id'
   // column … schema cache" — even for a plain payment with no purpose at
   // all (the owner hit exactly that in real usage).
-  const rows = selected.length
-    ? selected.map((option) => ({
-        trip_id: tripId,
-        from_member_id: recordFrom.value,
-        to_member_id: recordTo.value,
-        amount_base_minor: option.amountMinor,
-        expense_id: option.value,
-        ...(note ? { note } : {}),
-      }))
-    : [
-        {
-          trip_id: tripId,
-          from_member_id: recordFrom.value,
-          to_member_id: recordTo.value,
-          amount_base_minor: amountMinor,
-          ...(note ? { note } : {}),
-        },
-      ]
+  // v2-14-7: with the selection always required, every row carries an
+  // expense link — the no-purpose row variant is gone with the general
+  // payment.
+  const rows = selected.map((option) => ({
+    trip_id: tripId,
+    from_member_id: recordFrom.value,
+    to_member_id: recordTo.value,
+    amount_base_minor: option.amountMinor,
+    expense_id: option.value,
+    ...(note ? { note } : {}),
+  }))
   const { error } = await supabase.from('settlements').insert(rows)
   recording.value = false
 
   if (error) {
-    actionError.value = missingPurposeColumns(error.message) ?? error.message
+    recordFormError.value = missingPurposeColumns(error.message) ?? error.message
     return
   }
   actionError.value = ''
+  recordFormError.value = ''
   recordOpen.value = false
   recordPickerOpen.value = false
   actionNotice.value =
@@ -1077,12 +1109,23 @@ const drillNetCheck = computed(() => {
                   </li>
                 </ul>
                 <p v-if="!recordExpenseOptions.length" class="text-muted-foreground px-2 py-2 text-xs">
-                  Nothing is outstanding between them — this records as a general payment.
+                  Nothing is outstanding between them — there is no payment to record here.
                 </p>
               </div>
             </div>
             <p v-if="recordExpenseOptions.length" class="text-muted-foreground text-xs">
               Pick one or more expenses — the amount totals them automatically.
+            </p>
+            <!-- v2-14-7: the dialog's OWN validation error, INLINE under the
+                 field it validates (the old actionError rendered behind
+                 the modal overlay — never seen). -->
+            <p
+              v-if="recordFormError"
+              data-testid="record-error"
+              class="text-destructive text-sm"
+              role="alert"
+            >
+              {{ recordFormError }}
             </p>
           </div>
           <div class="grid gap-2">
