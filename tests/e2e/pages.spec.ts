@@ -332,8 +332,132 @@ async function mockTripDetail(route: Route) {
   await mockSupabase(route)
 }
 
+// ── v2-14-1: the FULL §6.6 dataset (four expenses) + stateful settlements ─
+// The balances pairwise views derive from expenses + settlements, so the
+// direction tests need all four dataset expenses; the shared one-expense
+// fixture above stays untouched so the summary/CSV tests keep their totals.
+
+const E11 = '00000000-0000-4000-8000-0000000000e11'
+const E12 = '00000000-0000-4000-8000-0000000000e12'
+const E13 = '00000000-0000-4000-8000-0000000000e13'
+const E14 = '00000000-0000-4000-8000-0000000000e14'
+
+function mockDatasetExpense(
+  id: string,
+  title: string,
+  category: string,
+  date: string,
+  payerId: string,
+  payerRowId: string,
+  splitRowPrefix: string,
+  totalMinor: number,
+  perShareMinor: number,
+  participants: string[],
+) {
+  return {
+    id,
+    trip_id: TRIP_ID,
+    title,
+    category,
+    expense_date: date,
+    currency: 'PHP',
+    amount_minor: totalMinor,
+    fx_rate: '1',
+    fx_rate_date: date,
+    fx_source: 'manual',
+    base_amount_minor: totalMinor,
+    split_type: 'equal',
+    note: null,
+    receipt_path: null,
+    created_by: OWNER_ID,
+    created_at: `${date}T12:00:00Z`,
+    updated_at: `${date}T12:00:00Z`,
+    deleted_at: null,
+    expense_payers: [
+      { id: payerRowId, expense_id: id, member_id: payerId, amount_minor: totalMinor },
+    ],
+    expense_splits: participants.map((memberId, index) => ({
+      id: `00000000-0000-4000-8000-0000000000${splitRowPrefix}${index}`,
+      expense_id: id,
+      member_id: memberId,
+      owed_base_minor: perShareMinor,
+      weight_or_percent_or_exact: null,
+    })),
+  }
+}
+
+const mockExpensesFull = [
+  // The shared fixture's hotel row verbatim (Ana pays ₱24,000, all 5).
+  mockDatasetExpense(E11, 'Tokyo hotel', 'lodging', '2026-03-01', M.ana, '00000000-0000-4000-8000-0000000000e21', 'e3', 2400000, 480000, [M.ana, M.ben, M.carla, M.dan, M.ella]),
+  // Shinjuku dinner: Ben pays ₱6,000, four sharers (§6.6 #2).
+  mockDatasetExpense(E12, 'Shinjuku dinner', 'food', '2026-03-02', M.ben, '00000000-0000-4000-8000-0000000000e22', 'e4', 600000, 150000, [M.ana, M.ben, M.carla, M.dan]),
+  // Train to Kyoto: Carla pays ₱16,000, all 5 (§6.6 #3).
+  mockDatasetExpense(E13, 'Train to Kyoto', 'transport', '2026-03-03', M.carla, '00000000-0000-4000-8000-0000000000e23', 'e5', 1600000, 320000, [M.ana, M.ben, M.carla, M.dan, M.ella]),
+  // Airport taxi: Dan pays ₱2,500, all 5 (§6.6 #4).
+  mockDatasetExpense(E14, 'Airport taxi', 'transport', '2026-03-04', M.dan, '00000000-0000-4000-8000-0000000000e24', 'e6', 250000, 50000, [M.ana, M.ben, M.carla, M.dan, M.ella]),
+]
+
+/** Stateful: payments POSTed through the dialog are captured and listed. */
+const mockSettlements: Record<string, unknown>[] = []
+const postedSettlements: Record<string, unknown>[] = []
+// v2-14-4: unique row ids across (multi-row) POSTs, so the payments list
+// never renders duplicate keys.
+let postedRowSeq = 0
+
+async function mockTripDetailFull(route: Route) {
+  const url = route.request().url()
+
+  if (url.includes('/rest/v1/expenses')) {
+    // PostgREST semantics: honour the id filter so .maybeSingle() finds
+    // exactly one row on the expense detail page.
+    let rows: Record<string, unknown>[] = mockExpensesFull as unknown as Record<string, unknown>[]
+    const idFilter = url.match(/[?&]id=eq\.([^&]+)/)
+    if (idFilter) {
+      rows = rows.filter((e) => e.id === idFilter[1])
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) })
+    return
+  }
+  if (url.includes('/rest/v1/settlements')) {
+    if (route.request().method() === 'POST') {
+      // v2-14-4: the record dialog now inserts an ARRAY — one row per
+      // selected expense. Keep single-object bodies working too.
+      const body = route.request().postDataJSON() as Record<string, unknown> | Record<string, unknown>[]
+      const bodies = Array.isArray(body) ? body : [body]
+      postedSettlements.push(...bodies)
+      const rows = bodies.map((b, i) => ({
+        id: `00000000-0000-4000-8000-0000000000${(0xc1 + postedRowSeq + i).toString(16).padStart(2, '0')}`,
+        trip_id: TRIP_ID,
+        from_member_id: b.from_member_id,
+        to_member_id: b.to_member_id,
+        amount_base_minor: b.amount_base_minor,
+        status: 'recorded',
+        created_at: '2026-03-05T00:00:00Z',
+        confirmed_at: null,
+        expense_id: b.expense_id ?? null,
+        note: b.note ?? null,
+      }))
+      postedRowSeq += bodies.length
+      mockSettlements.push(...rows)
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify(Array.isArray(body) ? rows : rows[0]),
+      })
+      return
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockSettlements) })
+    return
+  }
+  await mockTripDetail(route)
+}
+
 /** Signs in and installs the full trip-detail mocks (M2 screens). */
-async function signInWithTrip(page: import('@playwright/test').Page, path: string) {
+async function signInWithTrip(
+  page: import('@playwright/test').Page,
+  path: string,
+  handler: (route: Route) => Promise<void> = mockTripDetail,
+) {
   await page.route('**/*', mockSupabase)
   await page.goto('/auth/signin')
   await expect(page.locator('header nav')).toBeVisible()
@@ -343,7 +467,7 @@ async function signInWithTrip(page: import('@playwright/test').Page, path: strin
   await expect(page).toHaveURL(/\/trips$/)
 
   await page.unroute('**/*')
-  await page.route('**/*', mockTripDetail)
+  await page.route('**/*', handler)
   await page.goto(path)
 }
 
@@ -479,22 +603,350 @@ test('the split preview shows the §6.6c rounding variant exactly (FR-EXP-12)', 
   await expect(page.locator('li', { hasText: 'Carla' }).filter({ hasText: '₱333.33' })).toBeVisible()
 })
 
-test('the balances tab shows nets and the §6.6 settle-up list (UI-09, FR-SET-01/02)', async ({
-  page,
-}) => {
+test('the balances tab shows nets per member (UI-09, FR-SET-01)', async ({ page }) => {
   await signInWithTrip(page, `/trips/${TRIP_ID}/balances`)
 
   // FR-SET-01: net balances per member.
   await expect(page.getByText('+₱14,000.00')).toBeVisible()
   await expect(page.getByText('−₱8,500.00').first()).toBeVisible()
-
-  // FR-SET-02: the exact §6.6 simplified settlement list.
-  await expect(page.getByText('Ella pays Ana')).toBeVisible()
-  await expect(page.getByText('Dan pays Ana')).toBeVisible()
-  await expect(page.getByText('Dan pays Carla')).toBeVisible()
-  await expect(page.getByText('Ben pays Carla')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Record a payment' })).toBeVisible()
   await expect(page.getByText(/sum to zero/)).toBeVisible()
+
+  // v2-14-3: the Settle-up card is gone (owner-requested) — one recording
+  // surface (the Net balances modal + the expenses list buttons) instead
+  // of two whose numbers disagreed. The generic FR-SET-03 entry moved to
+  // the always-rendered Payments card, which carries the history.
+  await expect(page.getByText('Settle up', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('fewest practical payments')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Record a payment' })).toBeVisible()
+  await expect(page.getByText('No payments recorded yet.')).toBeVisible()
+})
+
+// ── v2-14-1: pairwise direction + payment purpose ─────────────────────
+
+test('the balances tab shows who owes whom, not just nets (v2-14-1)', async ({ page }) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  await signInWithTrip(page, `/trips/${TRIP_ID}/balances`, mockTripDetailFull)
+
+  // Gross anti-netting subtitle: Ben owes ₱8,500 in total (hotel, train,
+  // taxi) AND is still owed ₱4,500 for the dinner he paid — the net
+  // −₱4,000 alone never showed either direction.
+  await expect(page.getByText('owes ₱8,500.00 · gets back ₱4,500.00')).toBeVisible()
+
+  // The drill-down opens with the direction in plain language.
+  await page.getByRole('button', { name: /Ben/ }).click()
+  await expect(page.getByText('Ben owes ₱4,000.00')).toBeVisible()
+
+  // "Who Ben owes" — largest first, naming the expense each debt came from
+  // (v2-14-2: the expense breakdown is one expense per line — title left,
+  // amount right — instead of one joined line).
+  await expect(page.getByText('Who Ben owes')).toBeVisible()
+  const owesAna = page.locator('li', { hasText: 'Ana' }).filter({ hasText: '₱4,800.00' })
+  await expect(owesAna).toContainText('Tokyo hotel')
+  await expect(owesAna.getByRole('listitem').filter({ hasText: 'Tokyo hotel' })).toContainText('₱4,800.00')
+
+  // "Who owes Ben" — the direction the old flat line list never showed.
+  await expect(page.getByText('Who owes Ben')).toBeVisible()
+  const owedByDan = page.locator('li', { hasText: 'Dan' }).filter({ hasText: '₱1,500.00' })
+  await expect(owedByDan).toContainText('Shinjuku dinner')
+  await expect(owedByDan.getByRole('listitem').filter({ hasText: 'Shinjuku dinner' })).toContainText('₱1,500.00')
+})
+
+test('recording a payment can name the expense and add a note (v2-14-1)', async ({ page }) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  await signInWithTrip(page, `/trips/${TRIP_ID}/balances`, mockTripDetailFull)
+
+  await page.getByRole('button', { name: 'Record a payment' }).click()
+  await page.getByLabel('From').selectOption({ label: 'Ella' })
+  await page.getByLabel('To').selectOption({ label: 'Ana' })
+
+  // The dialog offers exactly what is still owed per expense between them
+  // (v2-14-4: a REQUIRED multi-select dropdown; picking the expense
+  // totals the amount).
+  await page.getByTestId('expense-multi').click()
+  await page.getByTestId('expense-multi-option').filter({ hasText: 'Tokyo hotel' }).click()
+  await page.getByTestId('expense-multi').click()
+
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('4800.00')
+  await expect(page.getByTestId('expense-multi')).toContainText('Tokyo hotel — ₱4,800.00')
+  await expect(page.getByText('Ella owes Ana ₱4,800.00 in total right now.')).toBeVisible()
+
+  await page.getByLabel('Note (optional)').fill('GCash transfer')
+  await page.getByRole('button', { name: 'Record payment' }).click()
+
+  // The insert carries the purpose columns (v2-14-1).
+  expect(postedSettlements[0]?.expense_id).toBe(E11)
+  expect(postedSettlements[0]?.note).toBe('GCash transfer')
+  expect(postedSettlements[0]?.amount_base_minor).toBe(480000)
+
+  // The payments history now says what the payment was for.
+  const row = page.locator('div.rounded-lg.border, div.rounded-xl.border', { hasText: 'Ella paid Ana' }).filter({
+    hasText: '₱4,800.00',
+  })
+  await expect(row).toBeVisible()
+  await expect(row).toContainText('for Tokyo hotel · GCash transfer')
+
+  // v2-14-2 regression (the owner's 400): a payment with NO purpose must
+  // not send the purpose columns AT ALL — sending nulls made PostgREST
+  // reject the whole insert on any database without the v2-14-1 columns.
+  // v2-14-4: Ella and Ben have NOTHING outstanding between them, so the
+  // purpose stays legitimately empty — the only pair shape that still
+  // records a general payment.
+  await page.getByRole('button', { name: 'Record a payment' }).click()
+  await page.getByLabel('From').selectOption({ label: 'Ella' })
+  await page.getByLabel('To').selectOption({ label: 'Ben' })
+  await expect(page.getByTestId('expense-multi')).toContainText('Nothing outstanding')
+  await page.getByLabel('Amount', { exact: true }).fill('100')
+  await page.getByRole('button', { name: 'Record payment' }).click()
+  await expect(
+    page.locator('div.rounded-lg.border, div.rounded-xl.border', { hasText: 'Ella paid Ben' }).filter({
+      hasText: '₱100.00',
+    }),
+  ).toBeVisible({ timeout: 10_000 })
+  expect(postedSettlements[1]?.expense_id).toBeUndefined()
+  expect(postedSettlements[1]?.note).toBeUndefined()
+  expect(postedSettlements[1]?.amount_base_minor).toBe(10_000)
+})
+
+test('the expense detail offers to pay only that expense (v2-14-1)', async ({ page }) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  await signInWithTrip(page, `/trips/${TRIP_ID}/expenses/${E12}`, mockTripDetailFull)
+
+  // Ana (the viewer) owes Ben for the dinner he paid — the entry point for
+  // "pay only this specific expense".
+  await page.getByRole('link', { name: 'Pay your share' }).click()
+  await expect(page).toHaveURL(new RegExp(`/trips/${TRIP_ID}/balances\\?expense=${E12}$`))
+
+  // The record dialog opens prefilled for that expense — v2-14-4: the
+  // expense comes SELECTED in the multi-select, the amount totalled.
+  await expect(page.getByLabel('From')).toHaveValue(M.ana)
+  await expect(page.getByLabel('To')).toHaveValue(M.ben)
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('1500.00')
+  await expect(page.locator('#settlement-expense')).toContainText(
+    'Shinjuku dinner — ₱1,500.00',
+  )
+})
+
+test('each expense not yet paid offers a record payment button (v2-14-2)', async ({ page }) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  await signInWithTrip(page, `/trips/${TRIP_ID}/expenses`, mockTripDetailFull)
+
+  // Ana (the viewer) still owes a share of the dinner, the train and the
+  // taxi — those rows grow a Record payment button. The hotel she paid
+  // herself has nothing left for HER to record.
+  const recordButtons = page.locator('a[href*="/balances?expense="]')
+  await expect(recordButtons).toHaveCount(3)
+  await expect(page.locator(`a[href="/trips/${TRIP_ID}/balances?expense=${E11}"]`)).toHaveCount(0)
+
+  // The button hands off to the record dialog prefilled for exactly that
+  // expense (the v2-14-1 "pay only this expense" prefill).
+  await page.locator(`a[href="/trips/${TRIP_ID}/balances?expense=${E12}"]`).click()
+  await expect(page).toHaveURL(new RegExp(`/trips/${TRIP_ID}/balances\\?expense=${E12}$`))
+  await expect(page.getByLabel('From')).toHaveValue(M.ana)
+  await expect(page.getByLabel('To')).toHaveValue(M.ben)
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('1500.00')
+})
+
+// ── v2-14-3: attribution + who may record ──────────────────────────────
+
+/** v2-14-3: the §6.6 trip, but the signed-in user is BEN, a regular
+ *  member — every other balances test covers the owner path. */
+async function mockTripDetailNonOwner(route: Route) {
+  const url = route.request().url()
+  if (url.includes('/rest/v1/trip_members')) {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(
+        mockMembers.map((m) =>
+          m.id === M.ana
+            ? { ...m, user_id: '00000000-0000-4000-8000-0000000000ff' }
+            : m.id === M.ben
+              ? { ...m, user_id: FAKE_USER_ID }
+              : m,
+        ),
+      ),
+    })
+    return
+  }
+  await mockTripDetailFull(route)
+}
+
+test('general payments are attributed — the drill-down matches the row total (v2-14-3)', async ({
+  page,
+}) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  // Ella recorded a general ₱2,400 payment to Ana and ₱500 to Dan (no
+  // expense links — exactly what the removed Settle-up card used to
+  // create). Before v2-14-3 those payments were invisible to every
+  // per-expense view: the modal kept listing expenses as unpaid.
+  mockSettlements.push(
+    {
+      id: '00000000-0000-4000-8000-0000000000c1',
+      trip_id: TRIP_ID,
+      from_member_id: M.ella,
+      to_member_id: M.ana,
+      amount_base_minor: 240000,
+      status: 'confirmed',
+      created_at: '2026-03-05T00:00:00Z',
+      confirmed_at: '2026-03-05T01:00:00Z',
+      expense_id: null,
+      note: null,
+    },
+    {
+      id: '00000000-0000-4000-8000-0000000000c2',
+      trip_id: TRIP_ID,
+      from_member_id: M.ella,
+      to_member_id: M.dan,
+      amount_base_minor: 50000,
+      status: 'confirmed',
+      created_at: '2026-03-05T00:00:00Z',
+      confirmed_at: '2026-03-05T01:00:00Z',
+      expense_id: null,
+      note: null,
+    },
+  )
+  await signInWithTrip(page, `/trips/${TRIP_ID}/balances`, mockTripDetailFull)
+
+  await page.getByRole('button', { name: 'Ella' }).click()
+  const drill = page.getByRole('dialog')
+  await expect(drill.getByText('Who Ella owes')).toBeVisible()
+
+  // The Ana row total is the remaining ₱2,400 — and the per-expense
+  // breakdown under it now says ₱2,400 too (it used to keep showing
+  // ₱4,800 — "already paid but still in the list", the owner's report).
+  const owesAna = drill.locator('li', { hasText: 'Ana' }).filter({ hasText: '₱2,400.00' })
+  await expect(owesAna).toBeVisible()
+  await expect(owesAna.getByRole('listitem').filter({ hasText: 'Tokyo hotel' })).toContainText('₱2,400.00')
+
+  // The taxi (₱500) was paid in full with a general payment — Dan's row
+  // is gone from "Who Ella owes" entirely instead of lingering.
+  await expect(drill.locator('li', { hasText: 'Dan' })).toHaveCount(0)
+
+  // The row's Record button prefills the attributed amount, and the
+  // "What's it for?" list offers only what is actually still owed — not
+  // the ₱4,800 that would double-count against the general payment.
+  // v2-14-4: the pair's expenses come PRESELECTED — recording settles
+  // them exactly; no manual picking needed.
+  await owesAna.getByRole('button', { name: 'Record', exact: true }).click()
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('2400.00')
+  await expect(
+    page.getByText('Ella owes Ana ₱2,400.00 in total right now.'),
+  ).toBeVisible()
+  await expect(page.getByTestId('expense-multi')).toContainText('Tokyo hotel — ₱2,400.00')
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('2400.00')
+})
+
+test('one payment can settle several expenses at once (v2-14-4)', async ({ page }) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  // Two expenses paid by ANA that Ben owes shares of — one pair, two
+  // outstanding expenses: the multi-select's whole point. A local fixture
+  // so every other balances test keeps the shared §6.6 dataset.
+  const expensesTwoAna = [
+    mockDatasetExpense(E11, 'Tokyo hotel', 'lodging', '2026-03-01', M.ana, '00000000-0000-4000-8000-0000000000e21', 'e3', 2400000, 480000, [M.ana, M.ben, M.carla, M.dan, M.ella]),
+    mockDatasetExpense(E13, 'Train to Kyoto', 'transport', '2026-03-03', M.ana, '00000000-0000-4000-8000-0000000000e23', 'e5', 1600000, 320000, [M.ana, M.ben, M.carla, M.dan, M.ella]),
+  ]
+  const handler = async (route: Route) => {
+    const url = route.request().url()
+    if (url.includes('/rest/v1/expenses') && !/[?&]id=eq\./.test(url)) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(expensesTwoAna),
+      })
+      return
+    }
+    await mockTripDetailFull(route)
+  }
+  await signInWithTrip(page, `/trips/${TRIP_ID}/balances`, handler)
+
+  await page.getByRole('button', { name: 'Record a payment' }).click()
+  await page.getByLabel('From').selectOption({ label: 'Ben' })
+  await page.getByLabel('To').selectOption({ label: 'Ana' })
+
+  // Required: a filled amount with NOTHING selected is refused — the
+  // owner's whole point was payments that leave the listed debts
+  // unsettled. (The amount must be filled for the browser's own
+  // required-field validation to let the submit through at all.)
+  await page.getByLabel('Amount', { exact: true }).fill('8000')
+  await page.getByRole('button', { name: 'Record payment' }).click()
+  await expect(page.getByRole('alert')).toContainText('Pick at least one expense')
+
+  // Select both — the amount totals them automatically.
+  await page.getByTestId('expense-multi').click()
+  await page.getByTestId('expense-multi-option').filter({ hasText: 'Tokyo hotel' }).click()
+  await page.getByTestId('expense-multi-option').filter({ hasText: 'Train to Kyoto' }).click()
+  await expect(page.getByTestId('expense-multi')).toContainText('2 expenses · ₱8,000.00')
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('8000.00')
+  await page.getByTestId('expense-multi').click()
+
+  await page.getByLabel('Note (optional)').fill('GCash ref 8899')
+  await page.getByRole('button', { name: 'Record payment' }).click()
+
+  // The history names each settled expense (and proves the round trip
+  // completed before the postedSettlements asserts below).
+  const history = page.locator('div.rounded-lg.border, div.rounded-xl.border', { hasText: 'Ben paid Ana' })
+  await expect(history.filter({ hasText: '₱4,800.00' })).toContainText('for Tokyo hotel · GCash ref 8899')
+  await expect(history.filter({ hasText: '₱3,200.00' })).toContainText('for Train to Kyoto')
+
+  // ONE insert, one row per selected expense — each with its exact link
+  // and amount, the same note carried on both.
+  expect(postedSettlements).toHaveLength(2)
+  expect(postedSettlements[0]?.expense_id).toBe(E11)
+  expect(postedSettlements[0]?.amount_base_minor).toBe(480000)
+  expect(postedSettlements[1]?.expense_id).toBe(E13)
+  expect(postedSettlements[1]?.amount_base_minor).toBe(320000)
+  expect(postedSettlements[0]?.note).toBe('GCash ref 8899')
+
+  // Both settled — the drill-down's "Who Ben owes" is empty; the debts
+  // no longer linger in the list.
+  await page.getByRole('button', { name: 'Ben' }).click()
+  const drill = page.getByRole('dialog')
+  await expect(drill.getByText('Who Ben owes')).toBeVisible()
+  await expect(drill.getByText('Nobody — nothing to pay.')).toBeVisible()
+})
+
+test('a regular member records only their own payments (v2-14-3)', async ({ page }) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  await signInWithTrip(page, `/trips/${TRIP_ID}/balances`, mockTripDetailNonOwner)
+
+  // Drilling your own balance: every "Who Ben owes" row keeps its Record
+  // button — Ben is the payer (hotel ₱4,800, train ₱3,200, taxi ₱500).
+  await page.getByRole('button', { name: 'Ben' }).click()
+  const drill = page.getByRole('dialog')
+  await expect(drill.getByText('Who Ben owes')).toBeVisible()
+  await expect(drill.getByRole('button', { name: 'Record', exact: true })).toHaveCount(3)
+
+  // Nobody else's rows offer buttons: "Who owes Ben" (₱1,500 each) is
+  // other members' payments to record, not Ben's.
+  await expect(drill.getByText('Who owes Ben')).toBeVisible()
+  await expect(drill.getByText('Who owes Ben').locator('xpath=..').getByRole('button', { name: 'Record', exact: true })).toHaveCount(0)
+
+  // Drilling DAN instead: only the debt where BEN is the payer (his ₱500
+  // taxi share) keeps a button — Dan's own debts show none for Ben.
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Dan' }).click()
+  await expect(drill.getByText('Who Dan owes')).toBeVisible()
+  await expect(drill.getByRole('button', { name: 'Record', exact: true })).toHaveCount(1)
+
+  // The generic entry: the From picker is locked to Ben himself, and says
+  // so — only the trip owner can record a payment for anyone.
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Record a payment' }).click()
+  const from = page.getByLabel('From')
+  await expect(from).toBeDisabled()
+  await expect(from).toHaveValue(M.ben)
+  await expect(from.locator('option')).toHaveCount(1)
+  await expect(
+    page.getByText('You are recording your own payment — the trip owner can record one for anyone.'),
+  ).toBeVisible()
 })
 
 // ══════════════════════════════════════════════════════════════════════

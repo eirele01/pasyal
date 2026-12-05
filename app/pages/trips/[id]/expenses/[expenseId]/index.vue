@@ -22,7 +22,7 @@ const user = useSupabaseUser()
 const tripId = route.params.id as string
 const expenseId = route.params.expenseId as string
 
-const { trip, members, load, isOwner, isArchived, currencyExponent } =
+const { trip, members, load, isOwner, isArchived, currencyExponent, myMembership } =
   useTripData(tripId)
 
 useSeoMeta({ title: 'Expense' })
@@ -40,6 +40,24 @@ const canManage = computed(
     !isArchived.value &&
     (expense.value.created_by === user.value?.id || isOwner.value),
 )
+
+// ── "Pay your share" (v2-14-1) ────────────────────────────────────
+/** The signed-in member's share of THIS expense (minor units). */
+const myShareMinor = computed(() => {
+  const me = myMembership.value?.id
+  if (!me || !expense.value) return 0
+  return expense.value.expense_splits
+    .filter((split) => split.member_id === me)
+    .reduce((acc, split) => acc + split.owed_base_minor, 0)
+})
+
+/** True when the signed-in member still owes someone else for this expense. */
+const canSettleShare = computed(() => {
+  if (!expense.value || !myMembership.value || isArchived.value) return false
+  const me = myMembership.value.id
+  const anotherPayer = expense.value.expense_payers.some((payer) => payer.member_id !== me)
+  return anotherPayer && myShareMinor.value > 0
+})
 
 async function loadExpense() {
   const [{ data: row, error }, { data: logRows }] = await Promise.all([
@@ -153,19 +171,24 @@ const convertedLabel = computed(() => {
       >
         ← Back to expenses
       </NuxtLink>
-      <div v-if="canManage" class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <Button v-if="canSettleShare" size="sm" variant="outline" as-child>
+          <NuxtLink :to="`/trips/${tripId}/balances?expense=${expenseId}`">Pay your share</NuxtLink>
+        </Button>
         <!-- v2-13-3: both actions are plain Buttons — identical chrome,
              identical height; navigation happens in the handler. -->
-        <Button
-          size="sm"
-          variant="outline"
-          @click="navigateTo(`/trips/${tripId}/expenses/${expenseId}/edit`)"
-        >
-          Edit
-        </Button>
-        <Button size="sm" variant="outline" class="text-destructive" @click="deleteOpen = true">
-          Delete
-        </Button>
+        <template v-if="canManage">
+          <Button
+            size="sm"
+            variant="outline"
+            @click="navigateTo(`/trips/${tripId}/expenses/${expenseId}/edit`)"
+          >
+            Edit
+          </Button>
+          <Button size="sm" variant="outline" class="text-destructive" @click="deleteOpen = true">
+            Delete
+          </Button>
+        </template>
       </div>
     </div>
 

@@ -14,6 +14,8 @@ import { allocateByWeights, allocateSplit, type ParticipantInput } from '../../a
 import {
   applySettlements,
   computeNetBalances,
+  memberPairwiseGross,
+  pairwiseDebts,
   simplifySettlements,
   type ExpenseLike,
 } from '../../app/lib/settleup'
@@ -289,6 +291,71 @@ describe('§6.4 + §6.5: net balances and settle-up invariants', () => {
             })),
           )
           return [...afterMap.values()].every((v) => v === 0)
+        },
+      ),
+      { numRuns: 500 },
+    )
+  })
+})
+
+// ─── v2-14-1: pairwise who-owes-whom invariants ──────────────────────
+
+describe('v2-14-1: pairwise cells reconstruct nets exactly', () => {
+  it('owes/gets-back gross reproduces every net with zero drift (random expenses)', () => {
+    fc.assert(
+      fc.property(
+        rosterArb().chain((memberIds) =>
+          fc.tuple(fc.constant(memberIds), randomExpensesForRoster(memberIds)),
+        ),
+        ([memberIds, specs]) => {
+          const expenses = specs.map((spec, index) => ({
+            ...specToExpense(spec, memberIds),
+            id: `e${index}`,
+          }))
+          const netMap = computeNetBalances(memberIds, expenses, [])
+          const cells = pairwiseDebts(expenses, [])
+          return memberIds.every((memberId) => {
+            const gross = memberPairwiseGross(cells, memberId)
+            return gross.owedMinor - gross.owesMinor === (netMap.get(memberId) ?? 0)
+          })
+        },
+      ),
+      { numRuns: 500 },
+    )
+  })
+
+  it('stays exact after the suggested payments are recorded (random expenses)', () => {
+    fc.assert(
+      fc.property(
+        rosterArb().chain((memberIds) =>
+          fc.tuple(fc.constant(memberIds), randomExpensesForRoster(memberIds)),
+        ),
+        ([memberIds, specs]) => {
+          const expenses = specs.map((spec, index) => ({
+            ...specToExpense(spec, memberIds),
+            id: `e${index}`,
+          }))
+          const netMap = computeNetBalances(memberIds, expenses, [])
+          const nets = memberIds.map((memberId) => ({
+            memberId,
+            netMinor: netMap.get(memberId) ?? 0,
+          }))
+          const payments = simplifySettlements(nets)
+
+          const cells = pairwiseDebts(
+            expenses,
+            payments.map((p) => ({
+              fromMemberId: p.fromMemberId,
+              toMemberId: p.toMemberId,
+              amountMinor: p.amountMinor,
+            })),
+          )
+          // Every pairwise net (owed − owes) is exactly zero — and the
+          // grosses never disagree with each other or with §6.4.
+          return memberIds.every((memberId) => {
+            const gross = memberPairwiseGross(cells, memberId)
+            return gross.owedMinor - gross.owesMinor === 0
+          })
         },
       ),
       { numRuns: 500 },

@@ -243,6 +243,8 @@ export interface Database {
           status: 'recorded' | 'confirmed'
           created_at: string
           confirmed_at: string | null
+          expense_id: string | null // v2-14-1: the expense this payment is for
+          note: string | null // v2-14-1: optional free-text (<= 140 chars)
         }
         Insert: {
           id?: string
@@ -253,6 +255,8 @@ export interface Database {
           status?: 'recorded' | 'confirmed'
           created_at?: string
           confirmed_at?: string | null
+          expense_id?: string | null
+          note?: string | null
         }
         Update: {
           id?: string
@@ -263,8 +267,18 @@ export interface Database {
           status?: 'recorded' | 'confirmed'
           created_at?: string
           confirmed_at?: string | null
+          expense_id?: string | null
+          note?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: 'settlements_expense_id_fkey',
+            columns: ['expense_id'],
+            isOneToOne: false,
+            referencedRelation: 'expenses',
+            referencedColumns: ['id'],
+          },
+        ]
       }
       itinerary_days: {
         Row: {

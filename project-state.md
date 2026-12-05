@@ -6,7 +6,7 @@ itinerary and live location). Source of truth for requirements:
 substitute. This file is updated at the end of every milestone and read
 before starting the next one.
 
-Last updated: **2026-11-25 — v2.13-10 delivered (`pasyal-v2-13-10.zip`): the owner's manual v2-13-9 test pass reported two dev-console findings, both fixed. (1) `useLiveLocation.ts:184` — the realtime-js 2.119 deprecation warning ("Realtime send() is automatically falling back to REST API … Please use httpSend() explicitly for REST delivery"): every channel.send() that ran while the websocket could not push (channel still joining, errored, or dropped mid-session) fell back to REST with that warning. Both broadcast sites in the composable — broadcastStopped() and the onFix position stream — now route through one shared broadcastEvent() helper: websocket push only while the channel is actually joined (channel.state === 'joined'), and an explicit channel.httpSend(event, payload) REST broadcast otherwise — the same delivery the deprecated implicit fallback made, minus the warning; httpSend rejections are swallowed (.catch, NFR-REL-02) so realtime failures never break the screen. (2) the Expenses-details warning "[Vue warn]: Component inside <Transition> renders non-element root node that cannot be animated" — reproduced first with a temporary mocked-Playwright probe (it fired on every detail↔edit swap, never on list↔detail or list↔new swaps): the route wrapper `app/pages/trips/[id]/expenses/[expenseId].vue` rendered a bare `<NuxtPage />` as its template root — a component root Vue cannot animate inside the trip wrapper's page transition; fixed by wrapping that NuxtPage in a single inert `<div>` (the same pattern trips/[id].vue already uses; app.vue and [id].vue were the only other NuxtPage sites and both already wrap). Locked by a NEW regression spec: a client-side walk of list → detail → edit → back → detail → list → new → list must emit ZERO `[Vue warn]` on the dev server. Whole battery re-run at the tip: lint 0 · typecheck 0 · vitest 212 passed/52 skipped · build green · budget 172.6/300 KB (±0.0 KB) · mocked Playwright 56 passed + 10 env-gated (55→56 with the new console-clean spec). MERGE-CHECKLIST.md Phase 1 baseline updated to 56. Sandbox incident this delivery: a recycle WIPED the tree before the work (it had lost all v2-1x content) — restored from `zip-archive/pasyal-v2-13-9.zip` (the delivered v2-13-9), byte-verified against the zip before any edit, and the Playwright browser cache was reinstalled. Still open before the merge — unchanged, the owner's manual phases only: checklist Phase 2 (real-Supabase e2e, needs keys) and Phase 3 (real-GPU/iOS-Safari/installed-PWA device pass).**
+Last updated: **2026-12-05 — v2-14-4 delivered (`pasyal-v2-14-4.zip`): the owner's v2-14-3 field report — make the payment purpose count. **1 — "What's it for?" is now REQUIRED and a multi-select dropdown** (the owner's proposal, adopted with one refinement): the old single-select with its "General settle-up (nothing specific)" escape is gone. The field is a dropdown of checkboxes — every expense still owed between the picked From → To with its remaining amount on the right, Select all / Clear controls, a live trigger summary ("Select expenses…" → "Tokyo hotel — ₱4,800.00" → "2 expenses · ₱8,000.00") — and the Amount field auto-totals the selection and turns read-only; deselecting updates it live. Submitting with nothing selected while something IS outstanding is refused ("Pick at least one expense — a payment without one leaves the listed debts unsettled") — an unlinked general payment was exactly what still left expenses listed as unpaid in the owner's testing. The insert now writes ONE row per selected expense (the settlements table's single expense_id column is what multi-select means here: several rows, not several links), each with its exact link and amount, the note riding on every row — so every settled expense leaves the drill-down's lists immediately and the recorded data finally equals the options the dialog displayed. The refinement: a pair with NOTHING outstanding may still record a general payment (FR-SET-03's advance-payment entry stays reachable). The drill-down's pair-row Record buttons now preselect the pair's expenses; the expense page's "Pay your share" prefill selects exactly its one expense. **2 — the Note field's placeholder is "Reference Transaction"** (label unchanged). Engine and DB untouched — no migration; the v2-14-3 attribution invariants already guarantee the options sum to the pair debt. Gates: lint 0 · typecheck 0 · vitest 231 passed/52 skipped (unchanged) · build green · budget 172.6/300 KB (±0.0) · mocked Playwright 63 passed + 10 env-gated (62 + 1 new spec: two expenses one pair — the required error, the auto-total at ₱8,000, two posted rows with exact links and amounts, both history lines, the drill-down's "Who Ben owes" empty afterwards; the v2-14-1 purpose test and the v2-14-2 no-purpose regression moved to a genuinely no-debt pair (Ella→Ben) since general payments are now only legal there; the settlements mock accepts array bodies). Diff vs the v2-14-3 zip = balances.vue + pages.spec.ts + scripts/visual-v2144.mjs (new) + a one-line no-unused fix in scripts/visual-v2143.mjs + this doc. Owner action still open from v2-14-1: `supabase db push` for the purpose columns.**
 ---
 
 ## Milestones (SPEC §14.2)
@@ -49,11 +49,318 @@ Last updated: **2026-11-25 — v2.13-10 delivered (`pasyal-v2-13-10.zip`): the o
 | **v2.13-8 — pre-merge review + the reusable merge checklist for the v2-13-* branch (2026-11-25, owner-requested, docs-only)** | **Two new repo docs, zero code changes: `docs/MERGE-CHECKLIST.md` — the owner's EVERY-merge gate list (reusable), seven phases: (0) branch hygiene — clean tree, the branch matches the last delivered zip byte-for-byte, project-state rows complete, the zip packaging template verbatim (no .env/node_modules/.nuxt/.output/test-results inside), no secrets in the diff; (1) the six automated gates with the certified v2-13-8 baselines — lint 0 · typecheck 0 (SUPABASE_KEY warning expected) · vitest 212 passed/52 skipped · build green · budget ≤ 172.6 KB gz / 300 KB · mocked Playwright 53 passed + 10 env-gated; (2) the real-Supabase phase — the 10 env-gated suites run with actual credentials (e2e-01/02/04/05/07/11/12/13) because they skip silently without keys; (3) the manual device pass — GPU glass rendering on real Chrome + iOS Safari (headless software raster cannot see the backdrop-filter artifacts), coarse-pointer phone (docked bar + safe area, one-height day pills, Members-only banner, 44 px hits), tablet/laptop widths (bar capped, map fills, no footer), installed-PWA safe areas, dark mode, rotate; (4) the 13-item branch feature smoke (every owner improvement v2-13-2..7 with its observable "correct" state); (5) the privacy-copy audit (five surfaces now carry the opt-in promise — the footer was removed in v2-13-7); (6) merge mechanics — re-run the gates ON MAIN, deploy + production smoke, tag, archive the merged zip; plus a written-waivers rule (no silent skips). `docs/MERGE-REVIEW-v2-13.md` — the one-time review of THIS branch: method (zip-chain diffs, the delivered zips as source of truth), the per-version change map table, the untouched-zones list (supabase/, server/, app/lib/, composables, ui kit, public/ PWA, nuxt.config, package.json, all non-trip pages — hence no DB/dependency/service-worker step on merge), six area findings (shell/chrome, location engine & banner — engine responsibilities untouched across the branch, only the banner paragraph is route-gated; map — the canvas math reads the bar's live height, 68 px fallback; expenses/itinerary; tests — every feature locked by a regression-proven spec, no test weakened; docs/scripts — the two v2-13-2 verification scripts are read-only evidence, optional to keep), a 7-item risk register (R1 real-Supabase run · R2 GPU glass unverifiable headless · R3 Chromium-only automation · R4 on-device safe areas · R5 canvas math coupled to the bar · R6 touch-height rule must not widen the global a11y rule · R7 privacy-copy consolidation), and the verdict: code-wise READY, the open items are exactly the checklist's Phases 2–4. Also updated: this state doc only. No other page, component, behavior, testid or aria-label changes** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 212 · build green · budget 172.6/300 KB (±0.0 KB — docs don't ship in the bundle) · mocked Playwright 53 passed + 10 env-gated · diff vs the v2-13-7 zip = the two new docs + this doc only · tree byte-verified against the v2-13-7 zip before the work (no recycle this time)** |
 | **v2.13-9 — the pre-merge review-and-fix pass: time-bomb fixture fixed, three coverage gaps closed, evidence tool updated, whole battery re-run (2026-11-25, owner-requested)** | **Four fixes, no app-code changes: `tests/e2e/pages.spec.ts` — (1) the member-positions fixture became `makeMockLocations()`, computed per request inside the route handler instead of frozen at module import — the old const let Carla's "20 s ago" position age past the 2-minute stale threshold (`app/lib/location.ts`) while the suite ran, making the member-pins spec a latent time bomb (it failed in-suite / passed standalone twice during the re-test; v2-13-8 passed only by timing luck); (2) NEW five-surface privacy spec (review R7): the "Location sharing is opt-in, off by default" promise asserted verbatim on the landing hero, the landing map section, the sign-in screen, the join screen (inlined sign-in flow — a second sign-in visit bounces off the live session) and the location consent sheet (its "When:" line, then declined — nothing granted); (3) NEW chrome spec: the header's computed box-shadow is a single inset shadow (no drop shadow — v2-13-2's scoped override) while the docked tab bar's keeps inset + float (comma-separated two shadows after stripping parenthesized colors), plus the trip-header 2-column grid locked by geometry (Active badge top-aligned beside the name in its own column, the "Mar 1 – 8, 2026 · 5 members · PHP" meta line, the owner Edit trip / Archive / Delete row) — verified to FAIL with the scoped override removed and PASS with it; (4) the expense-detail spec gained the Edit/Delete height-parity lock (matched outline pills, equal heights, ≥ 32 px). `scripts/verify-v213-2.mjs` — section B rewritten for the v2-13-7 world: the footer-clearance measurements (which crashed on the removed `footer p:last-of-type`) became footer-absence checks (footer count 0 on a short filtered page and scrolled to the very bottom); the frosted-glass red-stripe test unchanged. Docs synced: `docs/MERGE-CHECKLIST.md` — baselines moved to the v2-13-9 numbers (mocked Playwright 55 + 10 env-gated; vitest/budget unchanged), the newly-automated Phase 4/5 items flagged as spec-locked, the production-build script evidence noted in Phase 3; `docs/MERGE-REVIEW-v2-13.md` — dated v2-13-9 addendum (code re-review clean, the time bomb, the three locks, the stale tool, the full battery) + R7 marked automated + verdict updated. No other page, component, behavior, testid or aria-label changes** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 212 · build green · budget 172.6/300 KB (±0.0 KB) · mocked Playwright 55 passed + 10 env-gated (+2 specs, +1 extended, full suite green twice in a row after the time-bomb fix) · verify-v213-2.mjs 4/4 + visual-v213-2.mjs 35/35 against the production build · diff vs the v2-13-8 zip = the e2e spec + the verify script + the two docs + this doc · tree byte-verified against the v2-13-8 zip before the work (no recycle)** |
 | **v2.13-10 — the owner's manual-test findings fixed: the realtime httpSend deprecation and the expenses Transition warning, plus the console-clean lock (2026-11-25, owner-reported)** | **Two fixes, one new spec, one baseline sync: `app/composables/useLiveLocation.ts` — both broadcast send() sites (broadcastStopped at :184, the onFix position stream at :236) now route through broadcastEvent(): websocket push only while `channel.state === 'joined'`; otherwise an explicit `channel.httpSend(event, payload)` REST broadcast — realtime-js 2.119 deprecated send()'s implicit REST fallback (same delivery, minus the warning); rejections swallowed per NFR-REL-02. `app/pages/trips/[id]/expenses/[expenseId].vue` — the bare `<NuxtPage />` template root (a component root Vue cannot animate inside the trip wrapper's page `<Transition>`; reproduced: the warning fired on every detail↔edit swap in a mocked Playwright probe) wrapped in a single inert `<div>`, the same pattern as trips/[id].vue, with the load-bearing comment. `tests/e2e/pages.spec.ts` — NEW regression spec: client-side navigation across the whole expenses flow (list → detail → edit → back → detail → list → new → list) captures the console and asserts ZERO `[Vue warn]` (and no pageerror) on the dev server — the regression net for the non-element-root fix. `docs/MERGE-CHECKLIST.md` — Phase 1 Playwright baseline 55→56 with the v2-13-10 note. No other page, component, behavior, testid or aria-label changes** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 212 passed/52 skipped · build green · budget 172.6/300 KB (±0.0 KB) · mocked Playwright 56 passed + 10 env-gated · tree restored from zip-archive/pasyal-v2-13-9.zip after a sandbox recycle (byte-verified before the work; Playwright browser cache reinstalled) · diff vs the v2-13-9 zip = useLiveLocation.ts + [expenseId].vue + pages.spec.ts + MERGE-CHECKLIST.md + this doc** |
+| **v2-14-1 — Balances: payment purpose + who-owes-whom (2026-12-04, owner-reported)** | **Three real-usage confusions fixed: settlements gain optional `expense_id` + `note` (migration `20261204000000_v2141_settlement_purpose.sql`, pure metadata — the §6.4 formula, RLS and M2 hardening untouched; the validation trigger gains the same-trip expense guard, the activity log appends the purpose, a partial index covers per-expense lookups); `app/lib/settleup.ts` gains the pairwise who-owes-whom engine (per-expense transportation allocation with the §6.5 greedy matcher, self-diagonal dropped; paid − owed reconstructed EXACTLY, property-proven 2×500); the Balances UI passes — gross "owes X · gets back Y" subtitles, a drill-down leading with a plain-language direction statement over Who-owes/Who-is-owed sections with per-expense breakdowns and Record buttons, a "What's it for?" + note record dialog with a total-owed caption, purpose labels in history/drill/activity, and "Pay your share" on the expense detail page → `/balances?expense=<id>` prefill. v2.11's offline contract carried through unchanged** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 224 passed/52 skipped (212 + 12 new) · build green · budget 172.6/300 KB (±0.0) · mocked Playwright 59 passed + 10 env-gated (3 new specs) · tree restored from zip-archive/pasyal-v2-13-10.zip and byte-verified before the work · owner must `supabase db push` the new migration** |
+| **v2-14-2 — Balances follow-up: the 400 fix + record-per-expense + readable drill-down (2026-12-04, owner-reported)** | **Exactly the owner's three items: (1) the "Could not find the 'expense_id' column … schema cache" POST 400 — the v2-14-1 insert always sent `expense_id: null`/`note: null`, which PostgREST rejects on any database without the v2-14-1 columns (the owner's hosted project hasn't applied the migration, so EVERY payment failed); the insert now sends the purpose columns only when set (plain payments record on any schema) and a still-failing purpose-linked insert shows the actual fix (apply the migration / `supabase db push`) instead of the raw PGRST204; (2) a "Record payment" button on each expenses-list row the signed-in member has not yet paid — sibling of the row link (no invalid nesting), handing off to the v2-14-1 `/balances?expense=<id>` prefill, visibility from the new pure `expenseOutstandingForMember` (per-expense allocation minus payments recorded against that exact expense, clamped at zero), the trip's settlements loaded + snapshotted (new `settlements` snapshot kind) with realtime so buttons appear/disappear live; (3) the drill-down modal's per-expense breakdowns render one expense per line (title left, amount right) instead of one joined overflowing line. No migration, no RLS, no other route touched** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 228 passed/52 skipped (224 + 4 new engine tests) · build green · budget 172.6/300 KB (±0.0) · mocked Playwright 60 passed + 10 env-gated (1 new spec + the two drill-down assertions updated to the per-line markup) · diff vs the v2-14-1 zip = balances.vue + expenses/index.vue + settleup.ts + offline.ts + the three spec files + this doc · owner action open: `supabase db push` so purpose-linked payments stop refusing** |
+| **v2-14-3 — Balances: one recording surface, whole-pair attribution, payer-or-owner recording (2026-12-05, owner-reported)** | **The owner's three findings traced to one root cause: payments recorded without an expense link (the Settle-up card's and the modal buttons' default) reduced the pairwise totals but were invisible to every per-expense view, so the modal's row total (₱100) disagreed with its expense list (3 × ₱100), paid expenses stayed listed, and re-paying them double-counted. Fixed: (1) the Settle-up card is REMOVED (owner's proposal) — recording = the Net-balances modal rows + the expenses list per-expense buttons + one generic "Record a payment" entry on the always-rendered Payments card (FR-SET-03 entry preserved; §6.5 list and FR-SET-07 share no longer render — owner-directed spec deviations, engine functions stay exported and unit-pinned); (2) whole-pair attribution in `expenseDebtOptions` (linked payments first, then the pair's general payments in display order; options always sum to the pair's remaining pairwise debt; fully-covered expenses drop out) and `expenseOutstandingMap` replacing `expenseOutstandingForMember` for the expenses list, so the per-row buttons retire under general payments too; (3) payer-or-owner recording — the record dialog's From picker is locked to the signed-in member for non-owners, modal Record buttons appear only where the viewer is the payer or the owner (recipient stays confirm-only, FR-SET-04); DB insert policy deliberately unchanged (no new migration). No migration, no RLS, no other route touched** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 231 passed/52 skipped (228 + 3 net new engine tests) · build green · budget 172.6/300 KB (±0.0) · mocked Playwright 62 passed + 10 env-gated (60 + 2 new specs: the attribution scenario and the non-owner gating; e2e-02's env-gated settle-up block drills the modal now) · tree restored from download/pasyal-v2-14-2.zip (sandbox recycle) and diff-verified before the work · diff vs the v2-14-2 zip = balances.vue + expenses/index.vue + settleup.ts + settleup.spec.ts + pages.spec.ts + e2e-02.spec.ts + scripts/visual-v2143.mjs + this doc · owner action open from v2-14-1: `supabase db push`** |
+| **v2-14-4 — Balances: the payment purpose is required + a multi-select with auto-total (2026-12-05, owner-reported)** | **The owner's ask: make "What's it for?" required because a general settle-up left the other expenses listed as unsettled, and turn it into a multi-select dropdown that totals into the Amount field; the Note placeholder becomes "Reference Transaction". Delivered: the single-select (and its "General settle-up" option) is replaced by a checkbox-dropdown of every expense still owed between From → To (Select all / Clear; live trigger summary), the Amount auto-totals the selection and turns read-only, and submitting empty while something is outstanding is refused with the owner's rationale in the copy. The insert writes ONE row per selected expense (single expense_id column = several rows), each with its exact link and amount — settled expenses leave every list immediately. Refinement: a pair with NOTHING outstanding still records a general payment (FR-SET-03 entry); pair-row Record buttons preselect the pair; the "Pay your share" prefill selects its single expense. Note: per-expense PARTIAL amounts are no longer reachable from this dialog — a partial payment is a subset selection (a deliberate follow-up if wanted). Engine/DB untouched — no migration, no RLS** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 231 passed/52 skipped (unchanged) · build green · budget 172.6/300 KB (±0.0) · mocked Playwright 63 passed + 10 env-gated (62 + 1 new: the two-expenses-one-pair multi-select scenario; the v2-14-1/v2-14-2 regression tests re-homed: purpose-picking via the dropdown, the no-purpose insert via a genuinely no-debt pair Ella→Ben; the settlements mock accepts array bodies and hands out unique ids) · diff vs the v2-14-3 zip = balances.vue + pages.spec.ts + scripts/visual-v2144.mjs (new) + a one-line lint fix in scripts/visual-v2143.mjs + this doc · owner action open from v2-14-1: `supabase db push`** |
 | M7 Demo and pilot readiness | Seed data, demo script, privacy pages, pilots | ⬜ Not started | SC-01 |
 
 ---
 
-## Current state — v2.13-9 (pre-merge review-and-fix pass, 2026-11-25)
+## Current state — v2-14-4 (Balances: the payment purpose is required + multi-select with auto-total, 2026-12-05)
+
+The owner's brief (on top of the delivered v2-14-3 baseline), from field
+testing: "Base on pasyal-v2-14-3, here is my observation and need to
+improve. Balances Page: 1. What do you think, is it better to make the
+\"What's it for\" required in \"Record a Payment\" Modal ? because if you
+select the general settle-up , the other expenses still shows in the list
+and not settled, and i want make the select field to be a multi select
+field and still a drop down, it can now select multiple expenses and
+automatically total in the Amount Field. What do you think ? 2. Change
+the Note Field Placeholder to \"Reference Transaction\". remember to
+focus only on what task i gave you. update the project state after. name
+the latest zip file with pasyal-v2-14-4.zip"
+
+Delivered, both items — and the answer to "What do you think?" on item 1
+is yes, with two refinements (both recorded so the intent is explicit):
+
+1. **"What's it for?" is required — and a multi-select dropdown**
+   (the owner's proposal, adopted). The reason it fixes the owner's
+   observation: a payment recorded through the GENERAL settle-up (no
+   expense link) still left the drill-down's per-expense list showing
+   those expenses — v2-14-3's attribution distributes general payments
+   over the list, but the recorded row itself carries no link, so the
+   history and the "for X" labels say nothing specific and the pairing
+   of payment-to-expense stays implicit. Now the purpose is explicit and
+   mandatory: the field is a dropdown of checkboxes listing every
+   expense still owed between the picked From → To, each with its
+   remaining amount; Select all / Clear controls sit in the panel; the
+   trigger summarises the selection live ("Select expenses…" → "Tokyo
+   hotel — ₱4,800.00" → "2 expenses · ₱8,000.00"); the Amount field
+   auto-totals the selection and turns read-only (deselecting updates
+   it live; the input mirrors the total). Submitting with nothing
+   selected while something IS outstanding is refused: "Pick at least
+   one expense — a payment without one leaves the listed debts
+   unsettled." **The insert writes one row per selected expense** — the
+   settlements table's single `expense_id` column is what multi-select
+   means here: several rows with exact links, not several links on one
+   row. One PostgREST array insert (a single statement — all-or-nothing),
+   each row carrying its expense's exact remaining amount and the same
+   note/reference; every settled expense therefore leaves every list
+   immediately, and the recorded data equals exactly what the dialog
+   displayed. **Refinement 1**: a pair with NOTHING outstanding between
+   them may still record a general payment — FR-SET-03's
+   advance-payment entry (a payment with no pairwise debt behind it
+   yet) stays reachable; the dropdown shows "Nothing outstanding —
+   general payment" and the Amount is manually entered only in that
+   case. **Refinement 2, a consequence the owner should know**: with the
+   amount automatic, a PARTIAL payment of a single expense (less than
+   its remaining amount) is no longer reachable from this dialog — a
+   partial payment is expressed as a subset selection (e.g. pay the
+   train, not the hotel). If per-expense custom amounts are wanted,
+   that is a deliberate follow-up. The drill-down's pair-row Record
+   buttons now open the dialog with the pair's expenses preselected
+   (the amount totals to the row); the expense page's "Pay your share"
+   prefill selects exactly its one expense. The engine
+   (`app/lib/settleup.ts`) and the database are untouched — the
+   v2-14-3 invariant (the surviving options sum to the pair's remaining
+   pairwise debt) is what makes the auto-total exactly the row total,
+   so no new tests were needed there (231 unit tests unchanged).
+2. **The Note field's placeholder is "Reference Transaction"** (the
+   label "Note (optional)" is unchanged — the owner asked for the
+   placeholder only).
+
+Gates re-run on the final tree: lint 0 · typecheck 0 · vitest 231
+passed / 52 skipped (unchanged — no engine change) · build green ·
+budget 172.6/300 KB (±0.0 KB) · mocked Playwright 63 passed + 10
+env-gated (62 + 1 new spec: a two-expenses-one-pair fixture — the
+required-field refusal, both selections totalled at ₱8,000.00, TWO
+posted rows with the exact expense links and amounts, both history
+lines naming their expense, and the drill-down's "Who Ben owes" empty
+afterwards; the v2-14-1 purpose test now picks through the dropdown,
+and the v2-14-2 no-purpose regression moved to a genuinely no-debt
+pair (Ella → Ben) since general payments are only legal there; the
+settlements POST mock accepts array bodies and hands out unique row
+ids so multi-row inserts render without duplicate keys). Visual review
+on the production build via `scripts/visual-v2144.mjs` (screenshots:
+empty state, open panel, both-selected, totalled dialog).
+
+Diff vs the v2-14-3 zip = `balances.vue` + `tests/e2e/pages.spec.ts` +
+`scripts/visual-v2144.mjs` (new) + a one-line no-unused fix in
+`scripts/visual-v2143.mjs` (it shipped failing lint) + this doc. Owner
+action still open from v2-14-1: `supabase db push` for the purpose
+columns.
+
+## Previous state — v2-14-3 (Balances: one recording surface, whole-pair attribution, payer-or-owner recording, 2026-12-05)
+
+The owner's brief (on top of the delivered v2-14-2 baseline), from field
+testing: "Base on pasyal-v2-14-2, here is my observation and i found a
+bug and need to improve. Balances Page: 1. The Net Balances Card and
+Settle Up Card is not the same ? i mean when i record a payment from
+Settle Up it doesn't reflect in Net Balance Member Modal , and when i
+record a payment from the modal , it doubles the owns or owned. What do
+you think the solution ? let's remove the Settle Up Card because the
+member can record a payment from Net Balances Modal ? 2. Can you
+investigate in The Net Balances Modal , its says i owned total of 100 in
+member1 but in the list it has 3 expenses with 100 each, and i think i
+already paid it but it still in the list. can you double check it.
+3. is this a features or a bug , can you check what is the best flow or
+approach , anyone can record a payment of other member ? i mean self and
+the owner of the trip or the admin of the trip should be allowed to
+record the payment, can you check what is the best."
+
+Delivered, the three items plus the one root cause behind all of them:
+
+1. **One recording surface — the Settle-up card is removed** (the
+   owner's proposal, adopted). All three findings traced to a single
+   defect: payments recorded WITHOUT an expense link — exactly what the
+   Settle-up card's Record buttons and the modal's own Record buttons
+   created — DID reduce the pairwise totals (the `member_balances` RPC
+   and the client engine both count every settlement, so the Net
+   balances numbers always moved), but were INVISIBLE to every
+   per-expense view, which subtracted only payments linked to that
+   exact expense. So the modal said "I owed 100" while its expense list
+   still showed three expenses of 100 each — "already paid but still in
+   the list" — and the record dialog's "What's it for?" list kept
+   offering each expense at its full amount, so paying them again
+   double-counted (the owner's "it doubles the owns or owed"). The card
+   is gone; recording now lives in exactly two linked places — the Net
+   balances modal's per-pair rows and the expenses list's per-expense
+   "Record payment" buttons — plus one generic "Record a payment" entry
+   on the now always-rendered Payments card (FR-SET-03 still needs an
+   entry when no pairwise debt exists yet; empty state added). The
+   "All settled" banner and the FR-SET-01 net list are untouched.
+   Owner-directed spec deviations, recorded here: the §6.5 simplified
+   list no longer renders on the screen and the FR-SET-07 share button
+   went with the card — `simplifySettlements` / `settleUpShareText`
+   stay exported and pinned by unit tests, so both are one small commit
+   away if the owner wants them back.
+2. **Whole-pair attribution** (`app/lib/settleup.ts`): for each member
+   pair, `expenseDebtOptions` now subtracts the payments LINKED to each
+   expense first, then distributes the pair's GENERAL payments (no
+   expense link) over the remaining expenses in the caller's display
+   order — first listed, first covered, deterministic. The surviving
+   options always sum to the pair's remaining pairwise debt, so the
+   drill-down's row total, its per-expense list and the record dialog's
+   options can no longer disagree; an expense fully covered by a
+   general payment drops out of the list instead of lingering.
+   `expenseOutstandingMap` (new, replacing the single-expense
+   `expenseOutstandingForMember` — the expenses page is its only
+   caller) applies the same attribution per payer pair, so the expenses
+   list's per-row "Record payment" buttons also retire when covered by
+   any payment, linked or not. Over-coverage still clamps at zero.
+   3 net new unit tests pin it (the exact ₱100-vs-3×₱100 scenario, the
+   mixed linked+general sum invariant, the multi-payer general split),
+   and the old "general payments are deliberately NOT attributed"
+   assertions are inverted to the new policy.
+3. **Who may record a payment — payer or owner, the owner's call.**
+   The best flow, as shipped: the payer records their own payment; the
+   trip owner can record for anyone; the recipient's role stays
+   confirming it (FR-SET-04) — confirmation is the recipient's control,
+   so recording AND confirming don't need to be the same power. The
+   record dialog's From picker is locked to the signed-in member for
+   everyone else (disabled select with a single option plus an
+   explanatory line), and the drill modal's Record buttons appear only
+   where the signed-in member is the payer (their own rows) or the
+   owner — drilling someone else's balance no longer offers buttons
+   that the DB insert policy would reject with a raw RLS error. The DB
+   policy itself (payer, recipient or owner, M2 §8) is deliberately
+   unchanged — no new migration while the hosted project still hasn't
+   pushed v2-14-1's; the recipient-recording path stays reachable
+   through the API but has no UI entry anymore.
+
+Gates re-run on the final tree: lint 0 · typecheck 0 · vitest 231
+passed / 52 skipped (228 + 3 net new engine tests) · build green ·
+budget 172.6/300 KB (±0.0 KB) · mocked Playwright 62 passed + 10
+env-gated (60 + 2 new specs: (a) the attribution scenario — Ella's two
+general payments, the drill-down row total and its expense breakdown
+agree at ₱2,400, the fully-covered counterparty row is gone, and the
+record dialog offers only what is still owed; (b) the non-owner gating —
+a regular member sees Record buttons only on their own debts, the From
+picker is locked to them, the owner-only note shows; the env-gated
+e2e-02's settle-up block now drills the who-owes-whom modal instead of
+the removed card).
+
+The tree had been reverted to a pre-v2-14-1 snapshot by a sandbox
+recycle — restored from `download/pasyal-v2-14-2.zip` and file-diff
+verified before the work. Diff vs the v2-14-2 zip = `balances.vue` +
+`expenses/index.vue` + `settleup.ts` + `settleup.spec.ts` +
+`pages.spec.ts` + `e2e-02.spec.ts` + `scripts/visual-v2143.mjs` (the visual-review
+script) + this doc. Owner action still open
+from v2-14-1: `supabase db push` for the purpose columns.
+
+Shipped as `pasyal-v2-14-3.zip`.
+
+---
+
+## Previous state — v2-14-2 (Balances follow-up: the 400 fix + record-per-expense + readable drill-down, 2026-12-04)
+
+The owner's brief (on top of the delivered v2-14-1 baseline), from field
+testing: "Base on pasyal-v2-14-1, here is my observation and i found a bug
+and my opinion on improvements. Balances Page: 1. Could not find the
+'expense_id' column of 'settlements' in the schema cache … POST
+…/rest/v1/settlements 400 (Bad Request). 2. create a record button on
+each expenses that not yet paid. 3. make the list per line on the balance
+modal not in one to make it readable or improve it to make it readable.
+remember to focus only on what task i gave you."
+
+Delivered, exactly the three items:
+
+1. **The 400 bug fixed at the app layer** — root cause: the v2-14-1
+   record dialog unconditionally sent `expense_id: null` and `note: null`
+   in the insert payload; PostgREST validates every named column against
+   the schema cache, and the owner's hosted database has not applied the
+   v2-14-1 migration, so every payment insert failed — even a plain
+   payment with nothing in "What's it for?". The insert now carries the
+   two columns only when set (plain payments record on any schema), and
+   a purpose-linked insert that still fails (database without the
+   columns) shows the actual fix instead of PostgREST's raw message:
+   apply `20261204000000_v2141_settlement_purpose.sql` (`supabase db
+   push`) or clear "What's it for?". The database-side root cause stays
+   open on the owner's side — `supabase db push` — until then only
+   purpose-linked payments are refused (with that explanation).
+2. **"Record payment" on each not-yet-paid expense** — the expenses list
+   now loads the trip's settlements alongside the expenses (new
+   `settlements` snapshot kind in `app/lib/offline.ts`, the same
+   FR-PWA-03 offline contract; settlements realtime subscription added,
+   so recording a payment makes the button disappear live) and every
+   expense the signed-in member still owes a share of grows a "Record
+   payment" button on its row — a sibling of the row link (a button
+   inside the anchor would be invalid nesting), linking to the v2-14-1
+   `/balances?expense=<id>` prefill. Visibility = `expenseOutstandingForMember`
+   (new pure helper in `app/lib/settleup.ts`): the expense's pairwise
+   allocation minus payments recorded against that exact expense, clamped
+   at zero — an expense the member paid themself, or fully paid back
+   with a linked payment, shows no button. 4 new unit tests pin the
+   policy (payer's own expense = 0, unlinked payments don't count,
+   over-payment clamps, multi-payer sums).
+3. **The drill-down modal is readable** — the per-expense breakdowns under
+   each counterparty row (both "Who X owes" and "Who owes X") now render
+   one expense per line, title left and amount right, instead of a single
+   joined "Hotel ₱200 · Taxi ₱50 · …" line that overflowed and truncated
+   in the narrow modal.
+
+Gates re-run on the final tree: lint 0 · typecheck 0 · vitest 228
+passed / 52 skipped (224 + 4 new engine tests) · build green · budget
+172.6/300 KB (±0.0 KB) · mocked Playwright 60 passed + 10 env-gated (1
+new spec: three record buttons on the §6.6 list, none on the expense the
+viewer paid, hand-off prefill verified; the two v2-14-1 drill-down
+assertions updated to the per-line markup — the row locator still proves
+   the expense name and amount are attached to the counterparty row; and
+the purpose test gained the direct 400 regression — a purpose-less
+payment must POST without the purpose columns at all, key-for-key).
+
+Shipped as `pasyal-v2-14-2.zip`.
+
+---
+
+## Previous state — v2-14-1 (Balances: payment purpose + who-owes-whom, 2026-12-04)
+
+The owner's brief (on top of the delivered v2-13-10 baseline), from
+actual usage of the Balances page: "(1) Sometimes I want to pay only a
+specific expense and not the total expenses, currently the app only
+record the payment but it doesn't say what is the payment for. (2) In
+member balance modal, you don't know who member you need to pay for or
+which member you owned. (3) If you have Positive balance and other member
+paid and you own them, it will just subtract to your positive balance."
+
+Delivered, all three plus a fourth entry point:
+
+1. **Payments say what they are for** — `settlements` gains an optional
+   `expense_id` link and a `note` (≤ 140 chars). The record dialog asks
+   "What's it for?": per-expense options for the picked From → To pair
+   (exact remaining per expense, amount auto-fills), or “General
+   settle-up”; a note field; and a “X owes Y ₱N in total right now”
+   caption so per-expense and total never get confused. The payments
+   history, drill-down lines and the activity log all show
+   "for Tokyo hotel · GCash transfer". One migration
+   (`20261204000000_v2141_settlement_purpose.sql`), pure metadata — the
+   §6.4 net formula, RLS policies and the M2 hardening are untouched.
+2. **The drill-down now leads with direction** — a plain-language
+   statement (“Ben owes ₱4,000.00”) over two sections: “Who Ben owes” /
+   “Who owes Ben”, each row naming the counterparty, the amount, the
+   per-expense breakdown, and a Record button.
+3. **Netting no longer hides direction** — the net list subtitle shows
+   the gross both ways (“owes ₱8,500.00 · gets back ₱4,500.00”) instead
+   of only a netted number. Backed by a new pairwise engine in
+   `app/lib/settleup.ts` (transportation allocation per expense,
+   self-diagonal dropped) whose reconstruction of paid − owed is exact —
+   zero drift, property-proven, and the §6.6 worked examples pinned in
+   the unit suite. Overpayment flips a debt's direction naturally.
+4. **"Pay your share" on the expense detail page** — when the signed-in
+   member still owes a payer for that expense, a button hands off to
+   `/balances?expense=<id>` and the record dialog opens prefilled for
+   exactly that expense (amount capped at the total still owed).
+
+The v2.11 offline contract (balances snapshot + amber stale banner,
+record/confirm/delete online-only with the shared refusal copy) carried
+through unchanged. Gates re-run on the final tree: lint 0 · typecheck 0
+· vitest 224 passed / 52 skipped (12 new unit + property tests) · build
+green · budget 172.6/300 KB (±0.0 KB) · mocked Playwright 59 passed +
+10 env-gated (3 new specs: pairwise direction, purposeful recording,
+expense→balances hand-off).
+
+Process note (second occurrence): the sandbox tree had silently lost
+the v2-1x lineage again (stale pre-v2-13 content). Restored from
+`zip-archive/pasyal-v2-13-10.zip` and byte-verified against the zip
+BEFORE re-applying this work — the diff-the-tree-first rule from the
+v2.3 note is now a hard pre-step for every delivery.
+
+Shipped as `pasyal-v2-14-1.zip`.
+
+---
+
+## Previous state — v2.13-9 (pre-merge review-and-fix pass, 2026-11-25)
 
 The owner's brief (on top of the delivered v2.13-8 baseline):
 "Base on MERGE-CHECKLIST and MERGE-REVIEW-v2-13, review and fix all
@@ -1918,6 +2225,8 @@ date inputs verified fine after that; footer text cleared the tab bar
 | D49 | **The SEO surface for pasyalph.com (v2.12):** the owner asked to make the production app findable "when they research this kind of system, app, web app, features" and for guidance on the Google/marketing side. Implemented: the landing page carries the full crawler contract in its prerendered HTML — keyword-bearing title set verbatim (page-level `titleTemplate: null` after discovering the config's function template only applies post-hydration, so raw-HTML crawlers were reading bare titles), meta description, canonical + og:url from a single-source `runtimeConfig.public.siteUrl` (default `https://pasyalph.com`, `NUXT_PUBLIC_SITE_URL` override), Open Graph + `summary_large_image` Twitter tags with a generated 1200×630 brand card (`public/images/og-card.png`, PIL generator committed, excluded from the SW precache), and WebApplication JSON-LD (TravelApplication + featureList + free offer, no aggregateRating — fake ratings are a penalty risk). New prerendered Nitro routes `/robots.txt` (landing + `/auth` crawlable; the ssr:false session shells and the API disallowed — crawlers would see empty divs there) and `/sitemap.xml` (one URL — the landing — build-date lastmod). Optional `NUXT_PUBLIC_GOOGLE_SITE_VERIFICATION`/`NUXT_PUBLIC_BING_SITE_VERIFICATION` metas as the no-DNS verification fallback. The owner's half is `docs/seo-guide.md` (GSC domain verification + sitemap + request indexing, Bing import covering DuckDuckGo/Yahoo, social debugger re-scrapes, analytics options, Product Hunt/PWABuilder/communities/blog marketing surfaces, anti-patterns, maintenance). Verified by `scripts/verify-seo-v212.mjs` (19 checks against the production build) + 2 new e2e specs | v2.12 (2026-11-21) | Owner request: "i want to improve its SEO so it can find it in the internet easily when they research this kind of system, app, web app, features, etc. guide me also what should i do in my end… domain name: pasyalph.com" | Owner request (SEO) |
 | D50 | **The liquid glass material system (v2.13):** the owner asked for the iOS-26 liquid-glass look with full-page consistency and freedom on the design ("i trust you"), function untouchable. Instead of restyling pages one by one, the pass builds four shared materials in `tailwind.css` (`.glass` resting surfaces without blur — backdrop-filter on list cards would tax scroll for nothing; `.glass-blur` frosted floating surfaces at 64% over the scrim; `.glass-btn` one control material; `.ios-material` redefined as the chrome) driven by shared `--glass-*`/`--btn-sheen` tokens and ≤9% emerald canvas washes, then lets the primitives (Card/Badge/Button/Input/Switch/Dialog/EmptyState/one `.field`) propagate the language to every page. The tab bar becomes a floating capsule; the expenses toolbar becomes a stat strip (total-first, member-initial cluster — the reference's per-head figure deliberately NOT copied: it is only correct for uniform equal splits and this app has exact/percentage/shares); the trips badge moves under the meta line (reference layout). **Dark mode goes live** via a client-only plugin wiring `.dark` to `prefers-color-scheme` — until v2-13 the class was never set anywhere, so the entire contrast-verified dark theme was unreachable; `color-scheme` added for native controls. One real UX gap found and fixed during the visual pass: the Record-a-payment "To" select rendered blank on a generic open (now a "Select member" placeholder; submit guard unchanged). Zero spec edits: every DOM contract held unchanged | v2.13 (2026-11-21) | Owner request: "i want the liquid glass design on IOS 27 of latest iPhone… all the buttons, toggle, cards, and other functions and design should be consistent in all pages… focus on the design and not in the function or logic" | Owner request (UI/UX) |
 | D51 | **The Expenses page owner-pass (v2.13 follow-up):** three requests, one page. (1) The stat card becomes two purposeful rows — small-caps count label + member-initial cluster up top, big tabular total + Add action below — killing the single flex-wrap line whose unpredictable wrapping was the owner's "not properly aligned" report (the reference's per-head figure still deliberately absent, D50). (2) The filters move behind a `Filter` pill into the shared glass sheet: category / member / date-range on the same reactive refs (FR-EXP-10 unchanged, live-apply), an active-count dot on the pill, Clear all + Done in the footer; the toolbar becomes search-with-magnifier + that pill (the reference layout). The owner says "member", so the aria-label becomes "Filter by member" (options "Paid by X" keep the payer semantics). (3) Every row is three columns — a 40-px category icon tile (stroked line icon per category, `role="img"` aria-label), title + ONE meta line, amount + split-type pill; the category Badge is replaced by the tile, and a new `formatDateShort` ("Nov 11", month-day, in `app/lib/trips.ts`, unit-tested) plus measured geometry (rows `px-3 py-3` `gap-2.5`, 11-px caption meta) keeps the full "Nov 11 · paid by X · N sharers" on one line at 390 px (176.7 px in 177 px; longer names wrap cleanly at a space). The e2e UI-06 contract updated to open the sheet first (labels + a real category filter + search combine) — the only test edit | v2.13 Expenses follow-up (2026-11-22) | Owner request: "the first card 'Expenses' is not properly aligned… change the filter, when the button clicked, you can filter the category, member, and date range… Make the each expenses have 3 column. icon | Information Value | Price & how it split" | Owner request (UX) |
+| D52 | **Settlement purpose + pairwise who-owes-whom (v2-14-1):** `settlements.expense_id`/`note` are pure metadata — the §6.4 net formula and every RLS policy are untouched (the linked expense is validated by the existing BEFORE INSERT/UPDATE guard, redefined in place); the pairwise views are display-layer only, computed client-side from rows the page already loads — the authoritative nets still come from `member_balances` exactly as before. The pairwise allocation solves each expense as a transportation problem (shares × payments) with the §6.5 greedy matcher, dropping the self-diagonal cell — the invariant "Σ pairwise cells reconstruct paid − owed exactly" is property-proven (2 × 500 random datasets) and pinned on the §6.6/§6.6b datasets. General (unlinked) payments are deliberately NOT attributed to specific expenses for the per-expense prefill (only payments that explicitly named the expense reduce its option); the prefill is additionally capped at the pair's total remaining debt, so the two numbers can never contradict | v2-14-1 (2026-12-04) | Owner report: the three Balances-page confusions; "kindly check first if the app already have this function… If not, you can fix and improve it" | Owner request (UX/data) |
+| D53 | **The v2-14-2 fix pair: conditional purpose columns + per-expense outstanding (v2-14-2):** the settlements insert sends `expense_id`/`note` ONLY when set — PostgREST validates every named column against the schema cache, so `expense_id: null` on a database without the v2-14-1 migration rejected the whole insert (the owner's 400); plain payments therefore record on ANY schema, and a purpose-linked insert that still fails surfaces the actual fix (apply the migration / `supabase db push`) instead of the raw PGRST204. The expenses-list "Record payment" button shows exactly when `expenseOutstandingForMember` > 0: the expense's pairwise allocation minus payments RECORDED AGAINST THAT EXACT EXPENSE, clamped at zero — general (unlinked) payments deliberately do not clear a specific expense's button (the same non-attribution policy as the "What's it for?" options, D52), the payer's own expense never shows a button (self-diagonal cancels), and the hand-off goes to the existing `/balances?expense=<id>` prefill rather than a new dialog — one recording flow, two entry points. The button sits as a SIBLING of the row link (a button inside the anchor is invalid interactive nesting); the trip's settlements ride along with the expenses tab under a new `settlements` snapshot kind (the same FR-PWA-03 contract, so the button's truth survives offline) | v2-14-2 (2026-12-04) | Owner report: "i found a bug … Could not find the 'expense_id' column … 400 (Bad Request); create a record button on each expenses that not yet paid; make the list per line on the balance modal not in one to make it readable" | Owner report (bug + UX) |
 
 ---
 

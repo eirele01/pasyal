@@ -90,13 +90,17 @@ test('E2E-02: guests + equal/exact/percent/shares expenses + balances', async ({
   await expect(page.getByText('−₱1,600.00').first()).toBeVisible()
   await expect(page.getByText('+₱900.00')).toBeVisible()
 
-  // ── Simplified settle-up with the §6.5 tie-break (FR-SET-02) ────────
-  await expect(page.getByText('Ben pays Ana E2E')).toBeVisible()
-  await expect(page.getByText('Dan pays Ana E2E')).toBeVisible()
-  await expect(page.getByText('Dan pays Carla')).toBeVisible()
-  await expect(page.getByText('₱1,600.00').first()).toBeVisible()
-  await expect(page.getByText('₱700.00').first()).toBeVisible()
-  await expect(page.getByText('₱900.00').first()).toBeVisible()
+  // ── Who owes whom (v2-14-1 drill-down) ─────────────────────────────
+  // v2-14-3: the Settle-up card is gone (owner-requested) — the §6.5
+  // simplified list stays pinned by the engine unit tests; the screen
+  // shows the pairwise who-owes-whom view instead (FR-SET-06).
+  await page.getByRole('button', { name: 'Ben' }).click()
+  await expect(page.getByText('Who Ben owes')).toBeVisible()
+  await expect(page.getByText('Ben owes ₱1,600.00')).toBeVisible()
+  const owesAna = page.getByRole('dialog').locator('li', { hasText: 'Ana' }).filter({ hasText: '₱2,000.00' })
+  await expect(owesAna).toBeVisible()
+  await expect(owesAna.getByRole('listitem').filter({ hasText: 'Hotel' })).toContainText('₱2,000.00')
+  await page.keyboard.press('Escape')
 
   // ── Cleanup: delete the trip (owner), then the throwaway user ───────
   await page.goto(`/trips/${tripId}`)
