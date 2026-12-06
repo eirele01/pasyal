@@ -243,6 +243,8 @@ export interface Database {
           status: 'recorded' | 'confirmed'
           created_at: string
           confirmed_at: string | null
+          expense_id: string | null // v2-14-1: the expense this payment is for
+          note: string | null // v2-14-1: optional free-text (<= 140 chars)
         }
         Insert: {
           id?: string
@@ -253,6 +255,8 @@ export interface Database {
           status?: 'recorded' | 'confirmed'
           created_at?: string
           confirmed_at?: string | null
+          expense_id?: string | null
+          note?: string | null
         }
         Update: {
           id?: string
@@ -263,8 +267,18 @@ export interface Database {
           status?: 'recorded' | 'confirmed'
           created_at?: string
           confirmed_at?: string | null
+          expense_id?: string | null
+          note?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: 'settlements_expense_id_fkey',
+            columns: ['expense_id'],
+            isOneToOne: false,
+            referencedRelation: 'expenses',
+            referencedColumns: ['id'],
+          },
+        ]
       }
       itinerary_days: {
         Row: {
@@ -472,6 +486,47 @@ export interface Database {
         }
         Relationships: []
       }
+      trip_notes: {
+        Row: {
+          id: string
+          trip_id: string
+          body: string
+          important: boolean
+          created_by: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          trip_id: string
+          body: string
+          important?: boolean
+          created_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          trip_id?: string
+          body?: string
+          important?: boolean
+          created_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        // FK created_by → profiles.id — the Members tab embeds
+        // `created_by_profile:profiles!trip_notes_created_by_fkey` for the
+        // "by <name>" indicator (v2-14-10, mirrors itinerary_items).
+        Relationships: [
+          {
+            foreignKeyName: 'trip_notes_created_by_fkey',
+            columns: ['created_by'],
+            isOneToOne: false,
+            referencedRelation: 'profiles',
+            referencedColumns: ['id'],
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -655,6 +710,17 @@ export interface ReorderItemInput {
  */
 export interface ItemWithEditor extends ItineraryItem {
   updated_by_name: string | null
+}
+
+/** A shared trip note (v2-14-10). */
+export type TripNote = Database['public']['Tables']['trip_notes']['Row']
+
+/**
+ * A note with the author's display name, as loaded by the Members tab for
+ * the "by <name>" indicator (v2-14-10).
+ */
+export interface NoteWithAuthor extends TripNote {
+  created_by_name: string | null
 }
 
 /** Normalized place-search suggestion (FR-MAP-03, provider-agnostic). */

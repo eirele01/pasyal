@@ -184,6 +184,24 @@ guide) sit in `bg-card/45` wells with `border-border/60` hairlines.
 See the trips list, member list, expense list and the account sheet
 for the canonical pattern.
 
+### Notes card (v2-14-12, owner reference)
+The Members tab's Notes card: a **compose well** — one `field`-material
+card where a borderless textarea sits over its own action row (hairline
+divider): a "Pin as important" star pill (outline neutral → amber when
+active; the checkbox is a transparent full-pill overlay so the whole
+pill toggles, keyboard focus lights it via `has-[:focus-visible]`),
+"Ctrl + Enter" hint + the emerald "Add note" (the shortcut is wired:
+Ctrl/⌘+Enter submits). Below it, **section headers with count badges**
+(`Important ★` amber / `Other notes`, `tabular-nums` pill counts) and
+**one card per note** — pinned notes amber-tinted (`bg-amber-50/85`,
+amber hairline, filled star top-right; dark `amber-950/40`), regular
+ones the neutral well. Each footer: size-5 avatar (initials, a stable
+per-author tint from `lib/notes.ts`'s palette) · `You`/name/`Former
+member` · relative stamp (`Just now`/`Xm ago`/`Xh ago`, medium date
+past a day) · edited — then Copy (clipboard + "Copied!" flash) / Edit /
+Delete ghost pills. Copy survives archived trips (it mutates nothing);
+star/edit/delete hide (BR-03).
+
 ### Expense rows & the stat card (v2-13 Expenses pass)
 Every expense row is **three columns**: a 40-px category icon tile
 (`rounded-xl`, `bg-primary/10` + hairline border, one stroked line icon

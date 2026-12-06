@@ -6,7 +6,13 @@
  * time, optional location. The location is chosen by place search OR by
  * dropping a pin on the embedded map (FR-ITN-03) — both store coordinates
  * plus a display name. FR-ITN-11 adds the optional booking link and
- * category. The day select moves the item between days (FR-ITN-04).
+ * category.
+ *
+ * v2-14-5 (owner request): the Day select is GONE — the item lands on
+ * the day whose card you tapped "+ Add item" on (initial-day-id), and an
+ * edit keeps the item's existing day (item.day_id); moving an item to
+ * another day is no longer offered here (the day belongs to the context
+ * you opened the dialog from).
  *
  * Validation mirrors the database rules client-side (NFR-SEC-06): title
  * length, time ordering, coordinate pairing/ranges, http(s) URL.
@@ -17,13 +23,13 @@ import {
   normalizeTime,
   validateItemInput,
 } from '~/lib/itinerary'
-import type { ItineraryDay, ItemWithEditor } from '~/types/database.types'
+import type { ItemWithEditor } from '~/types/database.types'
 
 const props = defineProps<{
-  days: ItineraryDay[]
   /** Present when editing an existing item (FR-ITN-06 last write wins). */
   item?: ItemWithEditor | null
-  /** Day the form was opened from (defaults when adding). */
+  /** Day the form was opened from — the item's destination day (add) /
+   *  the item's own day (edit); never user-editable in this form. */
   initialDayId: string
 }>()
 
@@ -157,19 +163,6 @@ const previewLink = computed(() =>
       <Input id="item-title" v-model="title" maxlength="200" required placeholder="Island hopping Tour A" />
     </div>
 
-    <div class="grid gap-2">
-      <Label for="item-day">Day</Label>
-      <select
-        id="item-day"
-        v-model="dayId"
-        class="field h-9 px-3"
-      >
-        <option v-for="d in days" :key="d.id" :value="d.id">
-          Day {{ d.day_index + 1 }} · {{ d.date }}
-        </option>
-      </select>
-    </div>
-
     <div class="grid grid-cols-2 gap-4">
       <div class="grid gap-2">
         <Label for="item-start">Start time</Label>
@@ -194,7 +187,7 @@ const previewLink = computed(() =>
         class="field h-9 px-3"
       >
         <option v-for="c in ITEM_CATEGORIES" :key="c.value" :value="c.value">
-          {{ c.icon }} {{ c.label }}
+          {{ c.label }}
         </option>
       </select>
     </div>

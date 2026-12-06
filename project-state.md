@@ -6,7 +6,7 @@ itinerary and live location). Source of truth for requirements:
 substitute. This file is updated at the end of every milestone and read
 before starting the next one.
 
-Last updated: **2026-11-25 — v2.13-10 delivered (`pasyal-v2-13-10.zip`): the owner's manual v2-13-9 test pass reported two dev-console findings, both fixed. (1) `useLiveLocation.ts:184` — the realtime-js 2.119 deprecation warning ("Realtime send() is automatically falling back to REST API … Please use httpSend() explicitly for REST delivery"): every channel.send() that ran while the websocket could not push (channel still joining, errored, or dropped mid-session) fell back to REST with that warning. Both broadcast sites in the composable — broadcastStopped() and the onFix position stream — now route through one shared broadcastEvent() helper: websocket push only while the channel is actually joined (channel.state === 'joined'), and an explicit channel.httpSend(event, payload) REST broadcast otherwise — the same delivery the deprecated implicit fallback made, minus the warning; httpSend rejections are swallowed (.catch, NFR-REL-02) so realtime failures never break the screen. (2) the Expenses-details warning "[Vue warn]: Component inside <Transition> renders non-element root node that cannot be animated" — reproduced first with a temporary mocked-Playwright probe (it fired on every detail↔edit swap, never on list↔detail or list↔new swaps): the route wrapper `app/pages/trips/[id]/expenses/[expenseId].vue` rendered a bare `<NuxtPage />` as its template root — a component root Vue cannot animate inside the trip wrapper's page transition; fixed by wrapping that NuxtPage in a single inert `<div>` (the same pattern trips/[id].vue already uses; app.vue and [id].vue were the only other NuxtPage sites and both already wrap). Locked by a NEW regression spec: a client-side walk of list → detail → edit → back → detail → list → new → list must emit ZERO `[Vue warn]` on the dev server. Whole battery re-run at the tip: lint 0 · typecheck 0 · vitest 212 passed/52 skipped · build green · budget 172.6/300 KB (±0.0 KB) · mocked Playwright 56 passed + 10 env-gated (55→56 with the new console-clean spec). MERGE-CHECKLIST.md Phase 1 baseline updated to 56. Sandbox incident this delivery: a recycle WIPED the tree before the work (it had lost all v2-1x content) — restored from `zip-archive/pasyal-v2-13-9.zip` (the delivered v2-13-9), byte-verified against the zip before any edit, and the Playwright browser cache was reinstalled. Still open before the merge — unchanged, the owner's manual phases only: checklist Phase 2 (real-Supabase e2e, needs keys) and Phase 3 (real-GPU/iOS-Safari/installed-PWA device pass).**
+Last updated: **2026-12-06 — v2-14-14 delivered (`pasyal-v2-14-14.zip`): the owner's six phone-screen asks on the Members tab's Notes card, from real usage. (1) The compose "Ctrl + Enter" hint is hidden below sm — a phone has no keyboard to hint at (the shortcut still works wherever a keyboard does; the hint stays for sm+); (2) the footer carries the note CREATOR's name instead of "Former member" — the root cause fixed at the source: the v2-14-10 insert never recorded created_by (the column has no default and the client never sent it), so every real note's profiles embed came back empty; the client insert now sends the author AND the new migration 20261206140000 stamps it from the JWT (a BEFORE INSERT trigger — the itinerary's updated_by pattern — so authorship can neither be omitted nor spoofed); (3) below sm, Edit/Delete fold behind an ellipses (⋯) popover — a hand-rolled anchored menu (transparent backdrop z-[60] above app chrome for click-out, Esc, role=menu, Delete in destructive red; Copy stays inline as the reference mock shows), while the sm+ layout keeps the plain text buttons; (4) the footer is ONE line — avatar · Name · time · Copy · ⋯ (flex-wrap removed, min-w-0 + flex-1 on the meta); (5) Name and time truncate with an ellipsis when the row runs out of room; (6) the avatar speaks the app's ONE accent — the emerald primary tint (bg-primary/15 + text-primary through the token, both schemes) for a known author and the quiet muted-gray chip for the departed fallback — replacing the v2-14-12 eight-color per-author hash (`noteAvatarClass` removed with its 4 unit tests; vitest 259 passed / 52 skipped). RLS: +8 pgTAP assertions for the trigger (stamps the author, overwrites a spoofed created_by, no-JWT service path stays NULL) — 223/223 in the sandbox harness, which also exposed three STALE grant-count assertions predating this round (13→14, 12→13, 13→14 — trip_notes has been the 14th public table since v2-14-10) and they are corrected. E2E: a new phone-viewport (390×844) spec — hint hidden, one-line footers, truncation, popover edit AND delete, and the create POST carries created_by — 71 passed + 10 env-gated; lint 0 · typecheck 0 · build green · budget 173.0/300 KB (±0.0); `scripts/visual-v21414.mjs` light+dark phone shots + objective checks (hint display:none, every footer 20 px tall, truncating flags, computed avatar colors — emerald tint vs muted gray) with VLM sign-off in both schemes. One component + one page + one composable + one lib + one migration + tests changed — nothing else. Owner action: `supabase db push` (carries the new trigger migration); notes written BEFORE this fix keep the "Former member" fallback — their author was never recorded and cannot be recovered, but every note written from this build on carries its creator.**2026-12-06 — v2-14-12 delivered (`pasyal-v2-14-12.zip`): the owner's single ask — restyle the Members tab's Notes card to match the two reference screenshots he uploaded. The compose area is now one field-well card (textarea over its own action row: a "Pin as important" star pill — amber when active, a "Ctrl + Enter" hint with the shortcut REALLY wired (Ctrl/⌘+Enter submits), and the emerald "Add note"); the sections carry the reference headers ("Important ★" + "Other notes", each with a count badge); and every note is its own card — important ones amber-tinted with the filled star top-right, each with the reference footer (per-author colored avatar initials · "You"/name/"Former member" · the new relative stamps ("Just now"/"Xm ago"/"Xh ago", medium date past a day) · edited marker) and Copy / Edit / Delete actions — Copy is NEW (clipboard write + a "Copied!" flash), the star/edit/delete contracts are untouched. Three pure helpers landed in `app/lib/notes.ts` (`initialsOf`, `noteAvatarClass` — the stable per-author avatar tint, `formatNoteWhen`), all unit-tested (+11 cases; vitest 263 passed/52 skipped); the e2e notes spec follows the new surface (the "You" footer, Ctrl+Enter-driven create and validation, clipboard-verified Copy: 70 passed + 10 env-gated); lint 0 · typecheck 0 · build green · budget 173.0/300 KB (±0.0); `scripts/visual-v21412.mjs` light+dark 390×844 shots + geometry (note cards 308 px inside the 390 track) with VLM sign-off in both schemes. One page + one component + one lib changed — nothing else.**473 px wide on the rebuilt v2-14-10 tree (a sideways scroll on a 390-px phone all along — the record buttons were half off-screen, which is why they looked bad)**. The v2-14-9 `grid-cols-1` (minmax(0,1fr)) lesson is now applied to this page (root + the filter sheet's single-column grids); with the constrained track the middle column grew from 97–108 px truncated to 177–187 px full ("Train to Kyoto" no longer ellipsizes), the meta wraps cleanly at a space for the longest payer names (the documented v2-13 degradation), and an objective probe reports scrollW == innerW == 390, zero off-screen elements, chips 112–124 × 28 px. **Gates**: lint 0 · typecheck 0 · vitest 252 passed/52 skipped (no logic touched) · build green · budget 173.0/300 KB gz (+0.0) · mocked Playwright 70 passed + 10 env-gated (full suite re-run after the row restructure). Production visual pass (scripts/visual-v21411.mjs, port 4174, light + dark): the list and the detail header VLM-reviewed clean — titles fully readable, chips quiet and legible in both schemes, the three detail pills identical height/border/padding; scripts/probe-v21411.mjs pins the geometry (scrollW, overflow count, chip/title boxes, ancestor chain). Diff vs the v2-14-10 zip = app/pages/trips/[id]/expenses/index.vue + app/pages/trips/[id]/expenses/[expenseId]/index.vue + tests/e2e/pages.spec.ts (1 assertion) + scripts/visual-v21411.mjs (new) + scripts/probe-v21411.mjs (new) + this doc; tree verified against the extracted v2-14-10 zip before the work. No migration — no owner action beyond the still-open `supabase db push` from v2-14-1.**
 ---
 
 ## Milestones (SPEC §14.2)
@@ -49,11 +49,1089 @@ Last updated: **2026-11-25 — v2.13-10 delivered (`pasyal-v2-13-10.zip`): the o
 | **v2.13-8 — pre-merge review + the reusable merge checklist for the v2-13-* branch (2026-11-25, owner-requested, docs-only)** | **Two new repo docs, zero code changes: `docs/MERGE-CHECKLIST.md` — the owner's EVERY-merge gate list (reusable), seven phases: (0) branch hygiene — clean tree, the branch matches the last delivered zip byte-for-byte, project-state rows complete, the zip packaging template verbatim (no .env/node_modules/.nuxt/.output/test-results inside), no secrets in the diff; (1) the six automated gates with the certified v2-13-8 baselines — lint 0 · typecheck 0 (SUPABASE_KEY warning expected) · vitest 212 passed/52 skipped · build green · budget ≤ 172.6 KB gz / 300 KB · mocked Playwright 53 passed + 10 env-gated; (2) the real-Supabase phase — the 10 env-gated suites run with actual credentials (e2e-01/02/04/05/07/11/12/13) because they skip silently without keys; (3) the manual device pass — GPU glass rendering on real Chrome + iOS Safari (headless software raster cannot see the backdrop-filter artifacts), coarse-pointer phone (docked bar + safe area, one-height day pills, Members-only banner, 44 px hits), tablet/laptop widths (bar capped, map fills, no footer), installed-PWA safe areas, dark mode, rotate; (4) the 13-item branch feature smoke (every owner improvement v2-13-2..7 with its observable "correct" state); (5) the privacy-copy audit (five surfaces now carry the opt-in promise — the footer was removed in v2-13-7); (6) merge mechanics — re-run the gates ON MAIN, deploy + production smoke, tag, archive the merged zip; plus a written-waivers rule (no silent skips). `docs/MERGE-REVIEW-v2-13.md` — the one-time review of THIS branch: method (zip-chain diffs, the delivered zips as source of truth), the per-version change map table, the untouched-zones list (supabase/, server/, app/lib/, composables, ui kit, public/ PWA, nuxt.config, package.json, all non-trip pages — hence no DB/dependency/service-worker step on merge), six area findings (shell/chrome, location engine & banner — engine responsibilities untouched across the branch, only the banner paragraph is route-gated; map — the canvas math reads the bar's live height, 68 px fallback; expenses/itinerary; tests — every feature locked by a regression-proven spec, no test weakened; docs/scripts — the two v2-13-2 verification scripts are read-only evidence, optional to keep), a 7-item risk register (R1 real-Supabase run · R2 GPU glass unverifiable headless · R3 Chromium-only automation · R4 on-device safe areas · R5 canvas math coupled to the bar · R6 touch-height rule must not widen the global a11y rule · R7 privacy-copy consolidation), and the verdict: code-wise READY, the open items are exactly the checklist's Phases 2–4. Also updated: this state doc only. No other page, component, behavior, testid or aria-label changes** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 212 · build green · budget 172.6/300 KB (±0.0 KB — docs don't ship in the bundle) · mocked Playwright 53 passed + 10 env-gated · diff vs the v2-13-7 zip = the two new docs + this doc only · tree byte-verified against the v2-13-7 zip before the work (no recycle this time)** |
 | **v2.13-9 — the pre-merge review-and-fix pass: time-bomb fixture fixed, three coverage gaps closed, evidence tool updated, whole battery re-run (2026-11-25, owner-requested)** | **Four fixes, no app-code changes: `tests/e2e/pages.spec.ts` — (1) the member-positions fixture became `makeMockLocations()`, computed per request inside the route handler instead of frozen at module import — the old const let Carla's "20 s ago" position age past the 2-minute stale threshold (`app/lib/location.ts`) while the suite ran, making the member-pins spec a latent time bomb (it failed in-suite / passed standalone twice during the re-test; v2-13-8 passed only by timing luck); (2) NEW five-surface privacy spec (review R7): the "Location sharing is opt-in, off by default" promise asserted verbatim on the landing hero, the landing map section, the sign-in screen, the join screen (inlined sign-in flow — a second sign-in visit bounces off the live session) and the location consent sheet (its "When:" line, then declined — nothing granted); (3) NEW chrome spec: the header's computed box-shadow is a single inset shadow (no drop shadow — v2-13-2's scoped override) while the docked tab bar's keeps inset + float (comma-separated two shadows after stripping parenthesized colors), plus the trip-header 2-column grid locked by geometry (Active badge top-aligned beside the name in its own column, the "Mar 1 – 8, 2026 · 5 members · PHP" meta line, the owner Edit trip / Archive / Delete row) — verified to FAIL with the scoped override removed and PASS with it; (4) the expense-detail spec gained the Edit/Delete height-parity lock (matched outline pills, equal heights, ≥ 32 px). `scripts/verify-v213-2.mjs` — section B rewritten for the v2-13-7 world: the footer-clearance measurements (which crashed on the removed `footer p:last-of-type`) became footer-absence checks (footer count 0 on a short filtered page and scrolled to the very bottom); the frosted-glass red-stripe test unchanged. Docs synced: `docs/MERGE-CHECKLIST.md` — baselines moved to the v2-13-9 numbers (mocked Playwright 55 + 10 env-gated; vitest/budget unchanged), the newly-automated Phase 4/5 items flagged as spec-locked, the production-build script evidence noted in Phase 3; `docs/MERGE-REVIEW-v2-13.md` — dated v2-13-9 addendum (code re-review clean, the time bomb, the three locks, the stale tool, the full battery) + R7 marked automated + verdict updated. No other page, component, behavior, testid or aria-label changes** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 212 · build green · budget 172.6/300 KB (±0.0 KB) · mocked Playwright 55 passed + 10 env-gated (+2 specs, +1 extended, full suite green twice in a row after the time-bomb fix) · verify-v213-2.mjs 4/4 + visual-v213-2.mjs 35/35 against the production build · diff vs the v2-13-8 zip = the e2e spec + the verify script + the two docs + this doc · tree byte-verified against the v2-13-8 zip before the work (no recycle)** |
 | **v2.13-10 — the owner's manual-test findings fixed: the realtime httpSend deprecation and the expenses Transition warning, plus the console-clean lock (2026-11-25, owner-reported)** | **Two fixes, one new spec, one baseline sync: `app/composables/useLiveLocation.ts` — both broadcast send() sites (broadcastStopped at :184, the onFix position stream at :236) now route through broadcastEvent(): websocket push only while `channel.state === 'joined'`; otherwise an explicit `channel.httpSend(event, payload)` REST broadcast — realtime-js 2.119 deprecated send()'s implicit REST fallback (same delivery, minus the warning); rejections swallowed per NFR-REL-02. `app/pages/trips/[id]/expenses/[expenseId].vue` — the bare `<NuxtPage />` template root (a component root Vue cannot animate inside the trip wrapper's page `<Transition>`; reproduced: the warning fired on every detail↔edit swap in a mocked Playwright probe) wrapped in a single inert `<div>`, the same pattern as trips/[id].vue, with the load-bearing comment. `tests/e2e/pages.spec.ts` — NEW regression spec: client-side navigation across the whole expenses flow (list → detail → edit → back → detail → list → new → list) captures the console and asserts ZERO `[Vue warn]` (and no pageerror) on the dev server — the regression net for the non-element-root fix. `docs/MERGE-CHECKLIST.md` — Phase 1 Playwright baseline 55→56 with the v2-13-10 note. No other page, component, behavior, testid or aria-label changes** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 212 passed/52 skipped · build green · budget 172.6/300 KB (±0.0 KB) · mocked Playwright 56 passed + 10 env-gated · tree restored from zip-archive/pasyal-v2-13-9.zip after a sandbox recycle (byte-verified before the work; Playwright browser cache reinstalled) · diff vs the v2-13-9 zip = useLiveLocation.ts + [expenseId].vue + pages.spec.ts + MERGE-CHECKLIST.md + this doc** |
+| **v2-14-1 — Balances: payment purpose + who-owes-whom (2026-12-04, owner-reported)** | **Three real-usage confusions fixed: settlements gain optional `expense_id` + `note` (migration `20261204000000_v2141_settlement_purpose.sql`, pure metadata — the §6.4 formula, RLS and M2 hardening untouched; the validation trigger gains the same-trip expense guard, the activity log appends the purpose, a partial index covers per-expense lookups); `app/lib/settleup.ts` gains the pairwise who-owes-whom engine (per-expense transportation allocation with the §6.5 greedy matcher, self-diagonal dropped; paid − owed reconstructed EXACTLY, property-proven 2×500); the Balances UI passes — gross "owes X · gets back Y" subtitles, a drill-down leading with a plain-language direction statement over Who-owes/Who-is-owed sections with per-expense breakdowns and Record buttons, a "What's it for?" + note record dialog with a total-owed caption, purpose labels in history/drill/activity, and "Pay your share" on the expense detail page → `/balances?expense=<id>` prefill. v2.11's offline contract carried through unchanged** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 224 passed/52 skipped (212 + 12 new) · build green · budget 172.6/300 KB (±0.0) · mocked Playwright 59 passed + 10 env-gated (3 new specs) · tree restored from zip-archive/pasyal-v2-13-10.zip and byte-verified before the work · owner must `supabase db push` the new migration** |
+| **v2-14-2 — Balances follow-up: the 400 fix + record-per-expense + readable drill-down (2026-12-04, owner-reported)** | **Exactly the owner's three items: (1) the "Could not find the 'expense_id' column … schema cache" POST 400 — the v2-14-1 insert always sent `expense_id: null`/`note: null`, which PostgREST rejects on any database without the v2-14-1 columns (the owner's hosted project hasn't applied the migration, so EVERY payment failed); the insert now sends the purpose columns only when set (plain payments record on any schema) and a still-failing purpose-linked insert shows the actual fix (apply the migration / `supabase db push`) instead of the raw PGRST204; (2) a "Record payment" button on each expenses-list row the signed-in member has not yet paid — sibling of the row link (no invalid nesting), handing off to the v2-14-1 `/balances?expense=<id>` prefill, visibility from the new pure `expenseOutstandingForMember` (per-expense allocation minus payments recorded against that exact expense, clamped at zero), the trip's settlements loaded + snapshotted (new `settlements` snapshot kind) with realtime so buttons appear/disappear live; (3) the drill-down modal's per-expense breakdowns render one expense per line (title left, amount right) instead of one joined overflowing line. No migration, no RLS, no other route touched** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 228 passed/52 skipped (224 + 4 new engine tests) · build green · budget 172.6/300 KB (±0.0) · mocked Playwright 60 passed + 10 env-gated (1 new spec + the two drill-down assertions updated to the per-line markup) · diff vs the v2-14-1 zip = balances.vue + expenses/index.vue + settleup.ts + offline.ts + the three spec files + this doc · owner action open: `supabase db push` so purpose-linked payments stop refusing** |
+| **v2-14-3 — Balances: one recording surface, whole-pair attribution, payer-or-owner recording (2026-12-05, owner-reported)** | **The owner's three findings traced to one root cause: payments recorded without an expense link (the Settle-up card's and the modal buttons' default) reduced the pairwise totals but were invisible to every per-expense view, so the modal's row total (₱100) disagreed with its expense list (3 × ₱100), paid expenses stayed listed, and re-paying them double-counted. Fixed: (1) the Settle-up card is REMOVED (owner's proposal) — recording = the Net-balances modal rows + the expenses list per-expense buttons + one generic "Record a payment" entry on the always-rendered Payments card (FR-SET-03 entry preserved; §6.5 list and FR-SET-07 share no longer render — owner-directed spec deviations, engine functions stay exported and unit-pinned); (2) whole-pair attribution in `expenseDebtOptions` (linked payments first, then the pair's general payments in display order; options always sum to the pair's remaining pairwise debt; fully-covered expenses drop out) and `expenseOutstandingMap` replacing `expenseOutstandingForMember` for the expenses list, so the per-row buttons retire under general payments too; (3) payer-or-owner recording — the record dialog's From picker is locked to the signed-in member for non-owners, modal Record buttons appear only where the viewer is the payer or the owner (recipient stays confirm-only, FR-SET-04); DB insert policy deliberately unchanged (no new migration). No migration, no RLS, no other route touched** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 231 passed/52 skipped (228 + 3 net new engine tests) · build green · budget 172.6/300 KB (±0.0) · mocked Playwright 62 passed + 10 env-gated (60 + 2 new specs: the attribution scenario and the non-owner gating; e2e-02's env-gated settle-up block drills the modal now) · tree restored from download/pasyal-v2-14-2.zip (sandbox recycle) and diff-verified before the work · diff vs the v2-14-2 zip = balances.vue + expenses/index.vue + settleup.ts + settleup.spec.ts + pages.spec.ts + e2e-02.spec.ts + scripts/visual-v2143.mjs + this doc · owner action open from v2-14-1: `supabase db push`** |
+| **v2-14-4 — Balances: the payment purpose is required + a multi-select with auto-total (2026-12-05, owner-reported)** | **The owner's ask: make "What's it for?" required because a general settle-up left the other expenses listed as unsettled, and turn it into a multi-select dropdown that totals into the Amount field; the Note placeholder becomes "Reference Transaction". Delivered: the single-select (and its "General settle-up" option) is replaced by a checkbox-dropdown of every expense still owed between From → To (Select all / Clear; live trigger summary), the Amount auto-totals the selection and turns read-only, and submitting empty while something is outstanding is refused with the owner's rationale in the copy. The insert writes ONE row per selected expense (single expense_id column = several rows), each with its exact link and amount — settled expenses leave every list immediately. Refinement: a pair with NOTHING outstanding still records a general payment (FR-SET-03 entry); pair-row Record buttons preselect the pair; the "Pay your share" prefill selects its single expense. Note: per-expense PARTIAL amounts are no longer reachable from this dialog — a partial payment is a subset selection (a deliberate follow-up if wanted). Engine/DB untouched — no migration, no RLS** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 231 passed/52 skipped (unchanged) · build green · budget 172.6/300 KB (±0.0) · mocked Playwright 63 passed + 10 env-gated (62 + 1 new: the two-expenses-one-pair multi-select scenario; the v2-14-1/v2-14-2 regression tests re-homed: purpose-picking via the dropdown, the no-purpose insert via a genuinely no-debt pair Ella→Ben; the settlements mock accepts array bodies and hands out unique ids) · diff vs the v2-14-3 zip = balances.vue + pages.spec.ts + scripts/visual-v2144.mjs (new) + a one-line lint fix in scripts/visual-v2143.mjs + this doc · owner action open from v2-14-1: `supabase db push`** |
 | M7 Demo and pilot readiness | Seed data, demo script, privacy pages, pilots | ⬜ Not started | SC-01 |
 
 ---
 
-## Current state — v2.13-9 (pre-merge review-and-fix pass, 2026-11-25)
+## Current state — v2-14-14 (Members tab: the Notes card's phone-screen pass — creator names, one-line footers, the ellipses popover, the app's accent, 2026-12-06)
+
+The owner's brief (on top of the delivered v2-14-12 baseline), from real
+usage on the phone: "Base on pasyal-v2-14-12, I want to improve some
+UI/UX and functionality, base on my actual usage. Member Page: Mobile
+Screen: 1. Hide the text 'Ctrl + Enter'. 2. Use the name of the Note
+Creator Instead of 'Former Member'. 3. Use Ellipses icon for Edit and
+Delete, and make it Popover menu for Edit and Delete. 4. Make the Name,
+Time, Copy, Ellipses in one line row only. 5. Truncate the Name and Time
+if needed. 6. make the color accent same with the app for consistency.
+remember to focus only on what task i gave you. update the project state
+after. name the latest zip file with pasyal-v2-14-14.zip" — with the
+two phone screenshots: the current v2-14-12 state (the "Ctrl + Enter"
+hint visible, "Former member" footers, Copy/Edit/Delete stacked) and
+the target design (no hint, one-line footers with a truncated
+"Dec 6, …" time, Copy inline + an ellipses overflow button, the
+signed-in author's avatar in the app's mint/emerald tint and the
+departed one gray).
+
+**The six asks** (one component + one page + one composable + one lib +
+one migration — nothing else):
+
+- **`app/components/member/TripNoteRow.vue`** — the footer becomes ONE
+  line that never wraps: `avatar · Name · time` on the left (`min-w-0
+  flex-1`, the meta `truncate`s with an ellipsis when the row runs out
+  of room — a long author or a medium date past a day both collapse
+  cleanly), Copy kept inline (the reference mock keeps its icon + label),
+  and below sm an **ellipses button** (a plain `size-7` round ghost —
+  no Button size-variant padding to fight, same pill/focus language)
+  opening a **popover menu** with "Edit note" (pencil) and "Delete
+  note" (trash, destructive red): a transparent backdrop at `z-[60]`
+  (ABOVE the app chrome's z-40 tab bar / z-50 header, so a tap on
+  chrome closes the menu instead of acting) catches outside clicks,
+  Esc closes through the wrapper's keydown, both items hand the same
+  `startEdit`/`requestDelete` contracts to the parent, and the menu
+  closes when picked. At sm+ the plain text Edit/Delete buttons stay
+  (`hidden sm:inline-flex` — twMerge keeps `hidden` winning over the
+  base `inline-flex`). Archived trips hide the ellipses with them
+  (BR-03; Copy stays). The **avatar accent is the app's ONE accent
+  now**: `bg-primary/15 text-primary` (the emerald token, correct in
+  both schemes — computed colors verified) for a known author, the
+  muted chip for the departed fallback — the v2-14-12 eight-color
+  per-author hash is gone (see `app/lib/notes.ts` below).
+- **`app/pages/trips/[id]/index.vue`** — the compose card's "Ctrl +
+  Enter" hint is `hidden … sm:inline`: a phone has no keyboard, so the
+  hint was noise there; sm+ keeps it (and the shortcut itself still
+  works everywhere — it was real since v2-14-12).
+- **`app/composables/useTripNotes.ts`** — `addNote` now sends
+  `created_by` with the signed-in member's id (belt and braces: the
+  trigger below is the authority, but the request is honest on its
+  own and the footer is correct even before the migration is applied).
+- **`supabase/migrations/20261206140000_v21414_trip_notes_created_by.sql`
+  (NEW)** — `trip_notes_set_created_by()`: a BEFORE INSERT trigger
+  stamping `created_by := auth.uid()` (guarded like the itinerary's
+  updated_by — no JWT → untouched for the service path). This is the
+  REAL fix for "Former member": nothing ever recorded the author, so
+  every real note's profiles embed came back empty and the footer fell
+  back. Idempotent (drop-if-exists + create), explicit comment, applied
+  with `supabase db push` per SPEC §1.5.
+- **`app/lib/notes.ts`** — `noteAvatarClass` and its eight-class
+  palette removed (the avatar speaks the app accent now — a component
+  token, nothing pure to test); `initialsOf` and `formatNoteWhen`
+  unchanged and still unit-tested.
+
+Tests and verification:
+
+- `tests/unit/notes.spec.ts` — the palette describe (4 cases) removed
+  with the helper; the initials/when/order/validation coverage stands.
+  Vitest **259 passed** / 52 skipped (263 before; −4 removed tests).
+- `supabase/tests/rls.sql` — +8 pgTAP assertions (plan 215 → 223) on a
+  fresh trip: an insert with NO author is stamped from the JWT; a
+  spoofed `created_by` is OVERWRITTEN (authorship can't be forged); a
+  no-JWT insert keeps NULL (service path). The same run exposed three
+  STALE grant-count assertions that predate this round (trip_notes
+  has been the 14th public table since v2-14-10, but nobody re-ran
+  the suite): SELECT 13→14, INSERT/DELETE/UPDATE 12→13, service_role
+  13→14 — corrected. Sandbox embedded-Postgres harness:
+  **223/223 passed** (`scripts/pg-verify/run.mjs`, sandbox-only).
+- `tests/e2e/pages.spec.ts` — NEW phone-viewport describe
+  (`test.use({ viewport: 390×844 })`): the hint is hidden, the desktop
+  Edit/Delete buttons are hidden, the meta line never wraps (footer
+  heights ≤ 24 px) and a long author truncates (`scrollWidth >
+  clientWidth`), the ellipses popover opens with both menuitems, edit
+  AND delete ride it end-to-end, and a note created on the phone
+  POSTs WITH `created_by` — the root cause stays closed. Mocked
+  Playwright: **71 passed** + 10 env-gated (70 before).
+- Full gates on the final tree: lint 0 · typecheck 0 (vue-tsc) ·
+  build green · bundle **173.0/300 KB** (±0.0) · vitest 259/52.
+- `scripts/visual-v21414.mjs` (new, port 4175) — light + dark 390 × 844
+  phone shots seeded from the owner's trip (Ana's pinned Test note,
+  Maria S.'s powerbank note, a long-named author, a LEGACY departed row
+  — the pre-fix shape every note used to have — and Ana's second Test
+  note) + objective checks in-page: the hint's computed `display:none`,
+  every footer 20 px tall (one line), truncating flags where expected,
+  computed avatar colors (light: primary @ 15% + emerald-700 text,
+  dark: emerald-500 @ 15% + emerald-500 text; the departed row muted
+  gray in both), the ellipses visible + the desktop buttons hidden, and
+  the popover opens and backdrop-closes. VLM review of the shots in
+  both schemes: one-line footers with emerald-tinted avatars and the
+  gray departed chip, amber Important cards kept, the long name
+  ellipsized, the popover styled and right-aligned with red Delete —
+  sign-off in light, dark and the popover capture.
+
+Deliverable: `download/pasyal-v2-14-14.zip`.
+
+Migration: YES — `20261206140000_v21414_trip_notes_created_by.sql`.
+Owner action: run `supabase db push` (or paste the file into the SQL
+editor — it is re-run-safe). Notes written BEFORE this fix keep the
+"Former member" label — their author was never recorded and cannot be
+recovered; every note written from this build on carries its creator.
+
+## Previous state — v2-14-12 (Members tab: the Notes card's reference-design restyle, 2026-12-06)
+
+The owner's brief (on top of the delivered v2-14-11 baseline), from real
+usage: "Base on pasyal-v2-14-11, I want to improve some UI/UX and
+functionality, base on my actual usage. Member Page: 1. In Notes Card, I
+want to improve the UI/UX. I will upload the reference design. remember
+to focus only on what task i gave you. update the project state after.
+name the latest zip file with pasyal-v2-14-12.zip" — with two reference
+screenshots (a compose card — textarea over its own action row: star
+"Pin as important" pill, "Ctrl + Enter" hint, "Add note" — and per-note
+cards under "Important ★ 2" / "Other notes 3" headers, each with an
+avatar-initials · author · timestamp footer and Copy / Edit / Delete
+actions, important ones amber-tinted).
+
+**The restyle** (one page, one component, one lib — nothing else):
+
+- **`app/pages/trips/[id]/index.vue`** — the compose area becomes ONE
+  field-well card (the reference design): the textarea sits borderless
+  over its own action row (hairline divider) — the reference's
+  example placeholder ("e.g. Airbnb lockbox is 4825, bring powerbank &
+  raincoat..."), a "Pin as important" star pill on the left (outline
+  neutral, amber-tinted when active; the checkbox itself is a
+  transparent full-pill overlay so the whole pill toggles, keyboard
+  focus rides the input and lights the pill via `has-[:focus-visible]`),
+  and "Ctrl + Enter" + "Add note" on the right — the shortcut is now
+  REAL: Ctrl/⌘+Enter on the textarea submits (and the e2e drives
+  validation AND creation through it). "Add note" is the card's one
+  emerald action (the style guide's one-per-view rule). Sections grow
+  reference headers — "Important" keeps its amber star, both it and the
+  new "Other notes" carry a count badge (`tabular-nums` pill) — and the
+  card description is the reference's one-sentence copy. Every grid on
+  the card stays `grid-cols-1` (the v2-14-9 lesson).
+- **`app/components/member/TripNoteRow.vue`** — each note is its own
+  card (rounded-xl, the app's in-card well material), no longer a
+  divided-inset list row: important notes read as **amber cards**
+  (`bg-amber-50/85` + amber border, amber hairline above the footer,
+  dark: `amber-950/40`), regular ones stay neutral. The pin star moves
+  top-right of the body (filled amber when pinned, quiet outline when
+  not — same aria-pressed/name contract, so the v2-14-10 star tests
+  pass untouched). The footer line is the reference's: **avatar
+  initials** (size-5 rounded-md, a stable per-author tint —
+  `noteAvatarClass`, white initials) · author (`You` when the signed-in
+  member wrote it, else the name, else "Former member") · **the new
+  relative stamp** (`formatNoteWhen`: "Just now" / "Xm ago" / "Xh ago",
+  medium date past a day) · "edited" when touched — then **Copy** (new:
+  clipboard write, the button flashes "Copied!" with `aria-live`;
+  silent no-op if the clipboard is blocked — the text stays selectable),
+  Edit and Delete (hidden on archived trips, BR-03; Copy stays: it
+  mutates nothing). Edit mode is unchanged (the shared Textarea editor
+  inside the card).
+- **`app/lib/notes.ts`** — three pure helpers for the above:
+  `initialsOf` ("Maria S." → "MS", "Former member" → "FM", one word →
+  its letter), `noteAvatarClass` (stable 8-tint palette hash — the
+  class literals live in the file so Tailwind emits them), and
+  `formatNoteWhen` (the relative stamps; invalid input → ""), all
+  unit-tested.
+
+Tests and verification:
+
+- `tests/unit/notes.spec.ts` — +11 cases: initials, palette stability
+  and spread, and the when-formatter's boundaries (minute/hour/day,
+  clock skew, invalid). Vitest **263 passed** / 52 skipped (252 before).
+- `tests/e2e/pages.spec.ts` — the v2-14-10 notes spec follows the new
+  surface: the "by Ana" indicator asserts the **"You"** footer (the
+  owner authored the seed), create/validation runs through
+  **Ctrl+Enter**, the pin checkbox answers its new "Pin as important"
+  label, and two NEW assertions cover Copy end-to-end (clipboard
+  permissions granted; the seeded body is read back off the clipboard).
+  Mocked Playwright: **70 passed** + 10 env-gated (69 before, all green
+  in full re-run).
+- Full gates on the final tree: lint 0 · typecheck 0 (vue-tsc) ·
+  build green · bundle **173.0/300 KB** (±0.0) · vitest 263/52.
+- `scripts/visual-v21412.mjs` (new, port 4175) — light + dark 390 × 844
+  shots of the Notes card seeded like the reference (You "Just now"
+  long test note, Former member's powerbank note, Maria S.'s host
+  contact, an edited meet-up note) + objective geometry: card 358 px,
+  note cards 308 px, compose 168 px — all inside the 390 track, headers
+  read "Important 2" / "Other notes 3". VLM review of all four shots:
+  amber tinting correct in both schemes, avatars/initials (FM · A · MS)
+  legible, relative stamps render ("9h ago", "Just now", "7h ago"),
+  Copy/Edit/Delete consistent, the active pill "amber with filled star"
+  confirmed; the header overlap seen in the captures is the
+  element-screenshot artifact under sticky chrome (documented in the
+  v2-14-11 pass), not a layout defect.
+
+Deliverable: `download/pasyal-v2-14-12.zip`.
+
+No migration, no environment change, no new dependency. Owner action:
+none for this delivery (the `supabase db push` from v2-14-1 stays
+open).
+
+## Previous state — v2-14-11 (Expenses: the Pay chip + the matched-height detail pills, 2026-12-06)
+
+The owner's brief (on top of the delivered v2-14-10 baseline), from real
+usage: "Base on pasyal-v2-14-10, I want to improve some UI/UX and
+functionality, base on my actual usage. Expenses Page: I think the
+'Record Payment' button in the list is not Visually Appealing to my eyes,
+what is the best solution for this? remove the button because it already
+a button inside the expenses details or improve the button to make it
+aesthetic UI/UX? 2. the 'Pay your share' button inside the Expenses
+Details is not same height with the other button like the edit and
+delete. remember to focus only on what task i gave you. update the
+project state after. name the latest zip file with pasyal-v2-14-11.zip"
+
+**The decision on question 1 — improve, not remove.** The per-row entry
+was the owner's own v2-14-2 request ("create a record button on each
+expenses that not yet paid"), and removing it would bury that flow two
+navigations deep (detail → Pay your share, or Balances → drill-down →
+Record). What read as "not visually appealing" was its WEIGHT: a 141-px
+outlined glass pill with 14-px text repeated on every unpaid row — and,
+as the measurement below shows, half of it was literally off-screen. So
+the button became a compact chip that carries real information instead
+of chrome:
+
+- **`app/pages/trips/[id]/expenses/index.vue`** — every row the
+  signed-in member still owes a share of grows a soft-tinted
+  **"Pay ₱X"** chip (`bg-primary/10 text-primary`, h-7, 11-px
+  semibold tabular, a 12-px banknote line icon, the iOS press scale and
+  focus ring) on a **trailing line right-aligned under the amount
+  column** — money with money — so the v2-13 three-column row keeps its
+  FULL width and the middle column gets 177–187 px instead of the
+  60–100 px any inline variant (the 141-px v2-14-2 pill included) would
+  leave. The chip shows the exact number `expenseOutstandingMap`
+  computes for that expense — the same number the record dialog
+  prefills — and keeps the identical `/balances?expense=<id>` hand-off
+  (one recording flow, two entry points, D53 unchanged), the same
+  attribution semantics, the same offline snapshot truth, and the same
+  sibling-of-the-link placement (valid interactive nesting). The
+  accessible name reads "Record payment for <title> — pay ₱X".
+- **The page finally gets the v2-14-9 grid fix** — the real disease
+  behind the "not appealing" symptom, measured on the REBUILT v2-14-10
+  tree before touching anything: `docScrollW = 473` on a 390-px phone
+  (`scripts/probe-v21411.mjs`). The page root was a bare single-column
+  grid, so its implicit auto track sized to the rows' max-content and
+  the whole page carried a sideways scroll — the record buttons were
+  clipped at the fold, the stat card's "+2 more" and "Add expense" sat
+  past the fold. Root + every single-column grid in the filter sheet
+  now declares `grid-cols-1` (minmax(0,1fr)); after the fix the probe
+  reports scrollW == innerW == 390, **zero** off-screen elements,
+  titles un-truncated ("Train to Kyoto" fits whole), and the meta line
+  wraps cleanly at a space for the longest payer names (the documented
+  v2-13 degradation, unchanged).
+- **`app/pages/trips/[id]/expenses/[expenseId]/index.vue`** — "Pay
+  your share" was the last remaining `as-child` + NuxtLink pill in the
+  detail header, and on the owner's real device it rendered a different
+  height from the Edit/Delete buttons beside it (the same anchor/button
+  asymmetry v2-13-3 diagnosed and fixed for Edit). It is now the same
+  plain `Button size="sm" variant="outline"` with
+  `@click="navigateTo(...)"` — identical element, variant and size as
+  Edit and Delete, so the three pills are 32 px tall by construction in
+  any browser.
+
+Tests and verification:
+
+- `tests/e2e/pages.spec.ts` — one assertion edited: the "pay only that
+  expense" spec's `getByRole('link', … 'Pay your share')` becomes
+  `getByRole('button', …)` (the element is a real button now). The
+  v2-14-2 spec is untouched and still passes — it targets
+  `a[href*="/balances?expense="]`, which the chip still is.
+- Full gates re-run on the final tree: lint 0 · typecheck 0 · vitest
+  252 passed/52 skipped · build green · bundle 173.0/300 KB gz · mocked
+  Playwright 70 passed + 10 env-gated (re-run in full after the row
+  restructure).
+- `scripts/visual-v21411.mjs` (new, port 4174) — light + dark 390 × 844
+  screenshots of the list and the detail header plus objective geometry
+  (chip boxes, pill boxes); `scripts/probe-v21411.mjs` (new) — the
+  scrollW/overflow/title measurement harness that caught the 473-px
+  blowout. VLM review of the final shots: titles fully readable, chips
+  quiet and legible in both schemes, the three detail pills identical
+  height/border/padding, nothing clipped.
+
+Deliverable: `download/pasyal-v2-14-11.zip`.
+
+No migration, no environment change, no new dependency. Owner action:
+none for this delivery (the `supabase db push` from v2-14-1 stays
+open).
+
+## Previous state — v2-14-10 (Members tab: a Notes card — full CRUD + the Important pin list, 2026-12-06)
+
+The owner's brief (on top of the delivered v2-14-9 baseline), from real
+usage: "Base on pasyal-v2-14-9, I want to improve some UI/UX and
+functionality, base on my actual usage. Member Page: I want to add a
+card for 'Notes' for additional Notes CRUD and List for important
+notes on trip. remember to focus only on what task i gave you. update
+the project state after. name the latest zip file with
+pasyal-v2-14-10.zip"
+
+What shipped — one feature, the owner's whole ask:
+
+- **`supabase/migrations/20261206000000_v21410_trip_notes.sql` (new)** —
+  the `trip_notes` table: `body` text (1–2000 chars, the same check the
+  client validates), `important` boolean, `created_by` → profiles (the
+  "by <name>" indicator, the itinerary's FR-ITN-06 language), timestamps.
+  Security mirrors the house pattern exactly: member-only RLS (§9.3,
+  `is_trip_member` on all four statements), the archived-read-only guard
+  (BR-03, `trip_writable_guard_direct`), the realtime publication (guarded
+  DO block, M3 pattern), and explicit grants for authenticated +
+  service_role with anon revoked (the M6 changelog-45329 rule — new tables
+  carry their own GRANTs). Applied by the owner with `supabase db push`.
+- **`app/lib/notes.ts` (new)** — the pure helpers: `validateNoteBody`
+  (trim-then-measure, messages in the EI-08 voice), `normalizeNoteBody`,
+  `orderNotes` (important first; then written order — oldest first; id as
+  the stable tie-break so every member sees one list) and `importantNotes`
+  (the pin list). No framework imports, unit-tested in
+  `tests/unit/notes.spec.ts` (12 tests: limit edges, empty/blank refusal,
+  trim semantics, ordering tables, non-mutation).
+- **`app/composables/useTripNotes.ts` (new)** — load (with the embedded
+  author profile), add, update, delete; error strings return to the card.
+  Offline philosophy, scoped like the itinerary screen's documented
+  decision: successful loads are snapshotted (FR-PWA-03; a new `notes`
+  kind in `app/lib/offline.ts`'s `snapshotKey`) and restored with the
+  amber "possibly outdated" banner; WRITES are online-only — offline they
+  refuse with the OFFLINE_BLOCKED_MESSAGE instead of failing silently
+  (§10.2). FR-PWA-04's write queue still covers only expenses and
+  itinerary edits, the documented M5 scope.
+- **`app/pages/trips/[id]/index.vue` (the Members tab)** — the new Notes
+  card after the Members card: a create form (textarea + the
+  "Mark as important" pill checkbox + Add note), the **Important pin
+  list** (amber star + hairline amber border, always above everything,
+  `data-testid="important-notes-list"`), the regular notes in written
+  order, inline edit (one row at a time swaps to the editor), star
+  toggle, and delete-with-confirm dialog. The card shows the author +
+  date + "edited" per row, the empty state, the stale banner, and archived
+  trips keep it read-only (BR-03 — form and row actions hidden, an
+  explainer line). Realtime: the page's existing subscription now also
+  listens to `trip_notes`, so a note written by one member appears for
+  the others without a refresh.
+- **`app/components/member/TripNoteRow.vue` (new)** — one note row (read
+  mode: pre-wrap body, by-line, star/Edit/Delete; edit mode: the
+  editor). Star is an aria-pressed icon button whose accessible name
+  flips between "Mark as important" / "Remove from Important".
+- **`app/types/database.types.ts`** — the `trip_notes` table types (Row /
+  Insert / Update, the created_by FK relationship) + `TripNote` /
+  `NoteWithAuthor`.
+
+Grid-blowout hardening the visual pass forced (measured, not guessed —
+`scripts/probe-v21410-width.mjs` + the first visual run reported the card
+at 879 px inside a 360-px viewport with a long URL body): every
+single-column grid on the Members page — the page root, both existing
+cards' CardContents, the Notes create form, the Important section and the
+row editor — now declares `grid-cols-1` (minmax(0,1fr)), the v2-14-9
+lesson applied to this page before the new card could inherit it. The
+same pass caught a PRE-EXISTING 320-px overflow: the
+"Regenerate link (invalidates the current one)" ghost button's
+`whitespace-nowrap` label overflowed its box and pushed the page to
+356 px — it now wraps (`whitespace-normal text-left`).
+
+Tests:
+
+- `tests/unit/notes.spec.ts` (new, 12) — validation edges (the 2000
+  boundary both sides, trim semantics), ordering tables (pin priority,
+  written order, id tie-break), importantNotes filter.
+- `tests/e2e/pages.spec.ts` (+1): `the Members tab offers a Notes card
+  with create, pin, edit and delete (v2-14-10)` — signs in with a new
+  stateful `notesRoute` handler (POST/PATCH/DELETE mutate the in-memory
+  list the GET returns): empty-note refusal client-side, create with the
+  important pill, the pin lands in the Important list (aria-pressed),
+  inline edit rewrites the body, unpin leaves the Important list but
+  keeps the card row, pin-back from the regular list, delete-with-confirm
+  removes it, the seeded note survives everything.
+- `scripts/visual-v21410.mjs` (new, port 4183) + the probe: card and
+  editor fully on-screen at 360 AND 320 px, docScrollW == innerW, zero
+  off-screen controls; the Important section's amber accent pixel-verified.
+
+Deliverable: `download/pasyal-v2-14-10.zip`.
+
+Owner action: `supabase db push` (still open from v2-14-1; now also
+covers the trip_notes table).
+
+## Previous state — v2-14-9 (Itinerary: one-row link pills; Balances: no sideways scroll in the drill-down, 2026-12-06)
+
+The owner's brief (on top of the delivered v2-14-8 baseline), from field
+usage: "Base on pasyal-v2-14-8, I want to improve some UI/UX and
+functionality, base on my actual usage. Itinerary Page: 1. In actual
+phone visual , the button 'open booking' and 'open in maps' still not in
+one line row. Balances Page: 1. in 'Members Balance' Modal, the table
+overlap the screen, now i need to scroll to the right to read the other
+info or click the 'record' button, what is the best fix to make all the
+information or table fix on the screen without scrolling left or right.
+for me its not visually appealing and minor hassle to do. remember to
+focus only on what task i gave you. update the project state after.
+name the latest zip file with pasyal-v2-14-9.zip"
+
+Diagnosis first (nothing was guessed — a production-build probe measured
+both defects):
+
+- **Itinerary pills** (`scripts/probe-v219-drill.mjs` measured the
+  layout family): v2-14-5's pills row lived INSIDE the content column,
+  which is flanked by the number circle and the two action-button
+  columns — on real phones (text zoom, ~320-360 px) the column measured
+  under the pills' combined ~188 px, so the v2-14-5 flex-wrap stacked
+  them onto two lines again.
+- **Balances drill-down (the "Members Balance" modal)**: classic CSS
+  GRID BLOWOUT — every single-column `grid` on the page sizes its
+  implicit auto track to the rows' max-content (grid items carry
+  min-width:auto), so long expense titles/amounts pushed the drill
+  body's track to 682 px inside a 318-px sheet: the Record buttons and
+  the right-hand info landed off-screen, reachable only by a horizontal
+  swipe (the sheet's overflow-y-auto computes overflow-x to auto). The
+  page behind carried the same defect (396 px on a 360-px viewport).
+
+What shipped:
+
+- **`app/pages/trips/[id]/itinerary/index.vue`** — the item card is a
+  two-band layout: band 1 = the facts row (number circle ·
+  title/time/place/description · the action buttons, unchanged); band 2
+  = a full-card-width footer (indented `pl-10` to the content column)
+  holding the pills row (`flex flex-nowrap` — one line by construction,
+  the labels' truncate as an ultra-narrow last resort) and the "edited
+  by" line. The owner-approved D45 order (… Description → Open booking
+  → Open in Maps → Edited by) is preserved — the existing order spec
+  still passes untouched.
+- **`app/pages/trips/[id]/balances.vue`** — `grid-cols-1`
+  (= minmax(0,1fr), the canonical grid-blowout guard) on every
+  single-column grid on the page: the page root, both CardContent
+  stacks, the Net balances list, the drill body, both who-owes lists,
+  the per-row expense sub-lists, the every-expense/payment lines, the
+  record dialog's form, the "What's it for?" panel + option list, and
+  its five field wrappers (the long member-name `<select>` was the last
+  offender the visual pass caught). Tracks now equal their containers;
+  the rows' own min-w-0/truncate/shrink-0 rules do the fitting. Markup
+  order untouched, class-only.
+
+Tests (both PROVEN: each new spec fails exactly at its new assertion
+when the pre-fix page files are swapped back — the drill spec at the
+off-screen-controls check, the pills spec at the same-top-edge check):
+
+- `tests/e2e/pages.spec.ts` (+2): `the balance drill-down fits a phone
+  screen with no sideways scroll (v2-14-9)` — 360-px viewport, the new
+  `mockTripDetailLong` handler (long names + long titles reproducer,
+  base §6.6 arrays never mutated): page docScrollW == innerW, the sheet
+  has no horizontal scrollbar, every control (Record buttons included)
+  fully on-screen; `the itinerary link pills stay on one row on narrow
+  phones (v2-14-9)` — 320-px worst-case viewport: both pills share one
+  top edge and stay inside the screen, and the D45 card order survives.
+- `scripts/probe-v219-drill.mjs` + `scripts/visual-v219.mjs` (new):
+  the diagnostic probe and the production visual pass (port 4182) —
+  pills one row at 360 AND 320 px; drill + record dialogs clean
+  (dialogScrollW == clientW, zero off-screen controls, page fits);
+  screenshots pixel-verified.
+
+Gates: lint 0 · typecheck 0 · vitest 240 passed / 52 skipped
+(unchanged) · build green · budget 172.9/300 KB gz (±0.0) · mocked
+Playwright 69 passed + 10 env-gated (67+2).
+
+Deliverable: `download/pasyal-v2-14-9.zip`.
+
+---
+
+## Previous state — v2-14-8 (Settings: theme appearance — System / Light / Dark, 2026-12-06)
+
+The owner's brief (on top of the delivered v2-14-7 baseline), from field
+usage: "Base on pasyal-v2-14-7, I want to improve some UI/UX and
+functionality, base on my actual usage. Settings Page: 1. Create a Option
+to make the app theme appearance System, Light and Dark. remember to
+focus only on what task i gave you. update the project state after. name
+the latest zip file with pasyal-v2-14-8.zip"
+
+What shipped (presentation-only, no data path touched):
+
+- **`app/lib/theme.ts` (new)** — the pure half: `ThemePreference`
+  ('system' | 'light' | 'dark'), the `pasyal:theme-preference` storage
+  key, `readStoredThemePreference()` (only the three known words survive
+  a localStorage round trip; missing/corrupt/throwing storage degrades
+  to 'system' = the pre-v2-14-8 behavior), `resolveThemeDark()` (a
+  forced choice pins the class regardless of the OS, 'system' delegates
+  to the OS answer), and `THEME_COLORS` (#f5f5f5/#0e0e0e — kept in
+  lockstep with the two `theme-color` meta tags nuxt.config.ts declares).
+- **`app/composables/useThemePreference.ts` (new)** — the shared state
+  (useDemoMode pattern): useState whose client factory reads the stored
+  preference, `setTheme()` writes state + localStorage
+  (private-browsing failures degrade to a per-visit choice).
+- **`app/plugins/color-mode.client.ts` (rewritten)** — v2-13's
+  OS-following behavior becomes the 'system' arm of a resolver. Still
+  client-only (class absent in SSR HTML, present before first paint of
+  the hydrated app); the plugin is the FIRST state consumer, so the
+  stored preference resolves before first paint (no flash). The OS
+  `change` listener stays live; a `watch` on the shared state makes a
+  Settings change apply instantly app-wide. `syncThemeColorMeta()`
+  repaints both `theme-color` metas on a forced choice (whichever media
+  the browser evaluates, the chrome matches the page) and restores the
+  media-scoped originals on 'system'.
+- **`app/pages/settings.vue`** — the Appearance card leads the page
+  (theme is the most commonly reached device preference): an exclusive
+  three-pill row (System / Light / Dark) using the map/itinerary day
+  filter conventions — `role="group"` + `aria-pressed`, filled pill for
+  the active choice — `data-testid="theme-option-{system,light,dark}"`.
+  The page tagline now reads "Theme, device preferences, the install
+  entry and the guided tour."
+
+Tests: `tests/unit/theme.spec.ts` (new, 8) — storage round trip + the
+degrade-to-system table (missing / corrupt / throwing), the exhaustive
+class-decision table, and the chrome colors pinned to nuxt.config's
+declarations. `tests/e2e/pages.spec.ts` (+1) — OS emulated dark for the
+whole spec: System default follows it; forced Light drops `.dark` while
+the OS stays dark and repaints both metas #f5f5f5; forced Dark returns
+(both #0e0e0e); System restores the media-scoped originals; reload
+proves the stored preference wins over the dark OS before first paint
+and persists via localStorage.
+
+Visual pass: `scripts/visual-v2148.mjs` (production build, port 4180) —
+dark canvas on system+dark OS, light canvas after forcing Light on that
+same dark-OS context, dark again on Dark, light on a fresh light-OS
+context; meta contents logged at every step and confirmed by the
+pixel-level check of the four shots.
+
+Gates: lint 0 · typecheck 0 · vitest 240 passed / 52 skipped (232+8) ·
+build green · budget 172.9/300 KB gz (+0.3) · mocked Playwright 67
+passed + 10 env-gated (66+1).
+
+Deliverable: `download/pasyal-v2-14-8.zip`.
+
+---
+
+## Previous state — v2-14-7 (Balances: "Record a Payment" — What's it for? is strictly required, inline validation, 2026-12-05)
+
+The owner's brief (on top of the delivered v2-14-6 baseline), from field
+usage: "Base on pasyal-v2-14-6, I want to improve some UI/UX and
+functionality, base on my actual usage. Balances Page: 1. I think we need
+to have a form validation in 'Record a Payment' Modal, that require to
+select a to select or to have selected in 'What's it for?' field. because
+i tried to record a payment without a expenses selected, it record a
+payment and create new owns and owned record, and when i tried to record
+the payments, it create a loop bug that double the owns and owned value.
+remember to focus only on what task i gave you. update the project state
+after. name the latest zip file with pasyal-v2-14-7.zip"
+
+One fix, the balances page only — the record dialog
+(`app/pages/trips/[id]/balances.vue`); the engine is untouched:
+
+1. **"What's it for?" is ALWAYS required** — both branches of the empty
+   submit are refused:
+   - a pair WITH outstanding expenses, nothing picked: "Pick at least one
+     expense — a payment without one leaves the listed debts unsettled."
+     (the v2-14-4 rule, kept);
+   - a pair with NOTHING outstanding: "Nothing is outstanding between
+     them — there is no payment to record here." — the v2-14-4 escape
+     hatch ("a pair with NOTHING outstanding still records a general
+     payment", FR-SET-03's advance-payment entry) is REMOVED. Root cause
+     of the owner's doubling: a general payment inserts unlinked;
+     `pairwiseDebts` subtracts it from a ZERO cell, flipping the pair
+     into a phantom reverse debt ("B owes A" from nothing — the "new owns
+     and owned record"). Recording that phantom away opened the same
+     empty dropdown ("Nothing outstanding — general payment") and minted
+     the OPPOSITE phantom — each "fix" doubled the owes/owed records.
+     With the hatch closed the loop can neither start nor continue.
+     FR-SET-03's advance-payment path is now an owner-directed spec
+     deviation (the recording entries that remain: the drill-down pair
+     rows and the expenses-list per-expense buttons, all
+     expense-linked); stray general payments already in a trip's history
+     still render and can be DELETED from the Payments history — that
+     deletion, not another recording, is the cleanup for the owner's
+     existing doubled records.
+2. **The validation is now visible — INLINE inside the dialog.** The old
+   writes went to the page-level `actionError`, which renders BEHIND the
+   modal overlay: no refusal was ever seen while recording (the owner's
+   "we need to have a form validation in the Modal" — it existed in
+   logic, invisibly). A new `recordFormError` ref renders under the
+   "What's it for?" field (`role="alert"`, `data-testid="record-error"`),
+   cleared on open, on From/To change, and on any selection change; the
+   dialog's other guards (offline, pair, note) and the translated
+   PGRST204 insert error render inline too. The dropdown's empty state
+   copy and the closed trigger label dropped the "general payment"
+   wording ("Nothing outstanding between them"), and the PGRST204
+   message no longer advises clearing "What's it for?" (that path is
+   gone). The dead manual-amount / no-purpose insert branch was removed
+   with the hatch — every recorded row now carries its exact expense
+   link, so the v2-14-2 "don't send purpose columns when unset" concern
+   narrows to the note column.
+
+Gates re-run on the final tree: lint 0 · typecheck 0 · vitest 232
+passed / 52 skipped (unchanged — the engine and its unit tests are
+untouched) · build green · budget 172.6/300 KB (±0.0 KB) · mocked
+Playwright 66 passed + 10 env-gated (65 + 1 new spec: the phantom-debt
+loop — a stray general payment seeded exactly like the owner's state,
+the phantom "Ben owes Ella ₱100" it shows, the row's Record button
+opening that pair, and the empty submit refused inline with nothing
+posted, plus the with-options refusal branch; the new test was first run
+against the reverted v2-14-4 guard and fails at exactly the missing
+inline refusal, then passes with the fix; the v2-14-1 no-purpose
+regression now asserts the refusal instead of the insert, and the
+v2-14-4 refusal assertion targets the in-dialog record-error). The
+sandbox recycle wiped Playwright's browser cache again — reinstalled
+with `npx playwright install chromium` before the run. Visual review on
+the production build via `scripts/visual-v2147.mjs` (390px: the inline
+"Pick at least one expense…" refusal under the field, the
+nothing-outstanding pair's inline refusal, the empty dropdown's copy;
+screenshots in /tmp/v2147-shots).
+
+The tree had been reverted to an old snapshot by a sandbox recycle —
+restored from `download/pasyal-v2-14-6.zip` and file-diff verified
+before the work (diff vs the v2-14-6 zip = `balances.vue` +
+`pages.spec.ts` + `scripts/visual-v2147.mjs` (new) + this doc). Owner
+action still open from v2-14-1: `supabase db push` for the purpose
+columns.
+
+Shipped as `pasyal-v2-14-7.zip`.
+
+---
+
+## Previous state — v2-14-6 (Map: the day filter labels by position like the itinerary page, 2026-12-05)
+
+The owner's brief (on top of the delivered v2-14-5 baseline), from field
+usage: "Base on pasyal-v2-14-5, I want to improve some UI/UX and
+functionality, base on my actual usage. Map Page: 1. Related to
+pasyal-v2-14-5 'Day renumbering' and 'Ordered numbering' resolution, fix
+also the day filter. remember to focus only on what task i gave you.
+update the project state after. name the latest zip file with
+pasyal-v2-14-6.zip"
+
+One fix, the map page only — it closes the "known follow-up" v2-14-5
+recorded as deliberately out of scope:
+
+1. **The day-filter pills label by POSITION, not stored day_index**
+   (`app/pages/trips/[id]/map.vue`). Root cause, identical to the
+   itinerary page's v2-14-5 fix 1: a day delete is a direct
+   `itinerary_days` delete and the trips-sync trigger that renumbers
+   day_index only fires on trip inserts/updates, so the survivors' stored
+   index goes stale — after Day 1 was deleted the map's pills kept
+   reading "Day 2..5" while the itinerary page's cards (v2-14-5) read
+   Day 1..4. Days load ordered by day_index, so the position in that
+   list is the same contiguous rank the itinerary cards label by; a new
+   `dayPositionById` computed builds the id → position map once and every
+   pill renders `dayLabel(position)`. No migration, no DB change.
+2. **The pin numbers needed no change** — v2-14-5 fix 2's reference
+   order was already the map's own (both pages sort items by the same
+   (day_index, sort_order, id) comparator), so after the same delete the
+   lone located stop already renumbered in step with the itinerary rows;
+   verified, not touched.
+
+Gates re-run on the final tree: lint 0 · typecheck 0 · vitest 232
+passed / 52 skipped (unchanged) · build green · budget 172.6/300 KB
+(±0.0 KB) · mocked Playwright 65 passed + 10 env-gated (64 + 1 new spec:
+the post-delete map — only the old Day 2 row with its STALE day_index
+and cascaded items — its pill reads "Day 1" with no "Day 2" left, the
+lone located stop renumbers to 2 matching its itinerary row, and
+clicking the relabeled pill still filters that day; the test was first
+run against the pre-fix label expression and fails at exactly the
+missing "Day 1" pill, then passes with the fix). Playwright's browser
+cache had been wiped by the sandbox recycle — reinstalled with
+`npx playwright install chromium` before the run. Visual review on the
+production build via `scripts/visual-v2146.mjs` (normal-state pills
+"All days / Day 1 / Day 2" with markers 1-2-4; post-delete pills
+"All days / Day 1" with the lone marker renumbered to 2; screenshots in
+/tmp/v2146-shots).
+
+The tree had been reverted to an old snapshot by a sandbox recycle —
+restored from `download/pasyal-v2-14-5.zip` and file-diff verified
+before the work (diff vs the v2-14-5 zip = `map.vue` + `pages.spec.ts` +
+`scripts/visual-v2146.mjs` (new) + this doc). Owner action still open
+from v2-14-1: `supabase db push` for the purpose columns.
+
+Shipped as `pasyal-v2-14-6.zip`.
+
+---
+
+## Previous state — v2-14-5 (Itinerary: day renumbering, ordered numbers, line icons, one-row pills, no Day select, 2026-12-05)
+
+The owner's brief (on top of the delivered v2-14-4 baseline), from field
+usage: "Base on pasyal-v2-14-4, I want to improve some UI/UX and
+functionality, base on my actual usage. Itinerary Page: 1. i have 5 days,
+when i delete the Day 1, the Day 2 should be now the Day 1, but it still
+the Day1. 2. Then numbering of itinerary is not in order when i add new
+and got rumble the numbering order sometimes. 3. use the same sets of
+icon line in expenses page for consistency. 4. make the "Open Booking"
+and "Open in Maps" in row in one line. 5. in "Add itinerary item" modal,
+remove the day selection, because when you add the item in Day Itinerary
+Card, you already know on what day you adding a new itinerary. remember
+to focus only on what task i gave you. update the project state after.
+name the latest zip file with pasyal-v2-14-5.zip"
+
+All five delivered, itinerary page only (+ the shared lib and its tests):
+
+1. **Day labels follow the card's POSITION, not the stored day_index**
+   (`app/pages/trips/[id]/itinerary/index.vue`). Root cause: removing a
+   day is a direct `itinerary_days` delete; the trips-sync trigger that
+   renumbers day_index only fires on trip inserts/updates, so Postgres
+   keeps the gap and every remaining day kept its old label ("Day 2..5"
+   after Day 1 went). Days load ordered by day_index, so the display
+   position is always the contiguous rank the owner expects — the card
+   header, the day-filter pills and the remove-day aria-label now all use
+   it; deleting Day 1 really does relabel the old Day 2 as Day 1. No
+   migration, no DB change (still avoiding one while v2-14-1's push is
+   open). Known follow-up, deliberately out of scope: the MAP tab's day
+   chips still label by stored day_index, so after a manual day delete
+   they read one higher than the itinerary page until the next trip edit
+   re-syncs the indexes.
+2. **Item numbers follow the full itinerary order (day, then sort)** —
+   the exact order the map already numbers its pins. Root cause of the
+   "rumble": the circle number was `items.indexOf(item) + 1` over a list
+   loaded globally ordered by (sort_order, id) — sort_order is per-day,
+   so the sort interleaved days and uuids made the numbers jump within a
+   day whenever anything was added (and quietly disagreed with the map's
+   pins, whose order was already (day, sort)). A new `itemNumbers`
+   computed sorts by (day_index, sort_order, id) — identical tie-breaks
+   to the map page — so the numbers read monotonically down the page and
+   a row always agrees with its pin. The badge gained
+   `data-testid="item-number"` so the e2e pins it.
+3. **The page's icons are the expenses page's line-icon family** — the
+   emoji set is gone. `app/lib/itinerary.ts` now exports
+   `ITEM_CATEGORY_ICON_PATHS` (24×24 viewBox, stroked, lucide-style):
+   transport / lodging / food / shopping / other reuse the expenses
+   `CATEGORY_ICON_PATHS` EXACTLY (unit-pinned by literal so a silent
+   divergence on either page fails a test); activity / beach /
+   sightseeing / none are new sets drawn by the same rules; unknown
+   values fall back to the other/package set like expenses does. The
+   item row renders the category icon as an inline stroked SVG
+   (`role="img"` with the category label, matching the expenses tiles'
+   accessibility), and UNCATEGORIZED items show no icon (FR-ITN-11 keeps
+   the icon optional — `categoryIcon`'s old 📌 is gone with
+   `categoryLabel` replacing it). The time/location lines swapped 🕒📍 for
+   clock/pin line icons and the edit/delete buttons' ✏️🗑 for
+   pencil/trash. The two link pills became TEXT-ONLY compact chips
+   (11px): the content column is ~212px on phones (number circle + action
+   buttons flank it), and label-plus-icon pills measure past it — a
+   text-only row action is exactly the expenses page's own "Record
+   payment" style, and the two chips fit side by side with ~18px slack
+   (measured: one 26px row at 390px; narrower viewports wrap gracefully).
+   The form's category `<select>` shows labels only (native options
+   cannot render SVG, and the expenses form already shows labels only
+   there).
+4. **"Open booking" and "Open in Maps" sit in ONE row** — both pills are
+   children of a single `flex flex-wrap` line (gap-1.5, compact 11px
+   chips) instead of two stacked anchors; measured as one 26px row at
+   390px, and on narrower screens they wrap instead of stretching.
+5. **The add-item dialog has no Day select** — the day is the card you
+   tapped "+ Add item" on (`initial-day-id`), and an edit keeps the
+   item's day; `ItineraryItemForm` dropped the `days` prop and the field.
+   Consequence, recorded as the owner's explicit call: moving an item
+   BETWEEN days is no longer reachable (FR-ITN-04's within-day reorder
+   via the ↑/↓ buttons is unchanged).
+
+Gates re-run on the final tree: lint 0 · typecheck 0 · vitest 232
+passed / 52 skipped (231 + 1: the category assertions became line-icon
+path/label assertions, plus a new label-fallback case) · build green ·
+budget 172.6/300 KB (±0.0 KB) · mocked Playwright 64 passed + 10
+env-gated (63 + 1 new spec: the post-delete state — only the old Day 2
+row with its STALE day_index and cascaded items — renders as "Day 1"
+with items renumbered 1-2 and no filter row; the existing itinerary spec
+now pins the four circle numbers 1-4 and the line-icon/img assertions,
+and the form spec asserts the Day field is absent). Playwright's
+browser cache had been wiped by the sandbox recycle — reinstalled with
+`npx playwright install chromium` before the run. Visual review on the
+production build via `scripts/visual-v2145.mjs` (screenshots + geometry:
+two day cards with ordered numbers 1-4 and line icons, the dialog with
+no Day field, and the post-delete single "Day 1" card; the pill row
+measured one line at 390px).
+
+The tree had been reverted to an old snapshot by a sandbox recycle —
+restored from `download/pasyal-v2-14-4.zip` and file-diff verified
+before the work (diff vs the v2-14-4 zip = `lib/itinerary.ts` +
+`itinerary/index.vue` + `ItineraryItemForm.vue` + `itinerary.spec.ts` +
+`pages.spec.ts` + `scripts/visual-v2145.mjs` (new) + this doc). Owner
+action still open from v2-14-1: `supabase db push` for the purpose
+columns.
+
+Shipped as `pasyal-v2-14-5.zip`.
+
+---
+
+## Previous state — v2-14-4 (Balances: the payment purpose is required + multi-select with auto-total, 2026-12-05)
+
+The owner's brief (on top of the delivered v2-14-3 baseline), from field
+testing: "Base on pasyal-v2-14-3, here is my observation and need to
+improve. Balances Page: 1. What do you think, is it better to make the
+\"What's it for\" required in \"Record a Payment\" Modal ? because if you
+select the general settle-up , the other expenses still shows in the list
+and not settled, and i want make the select field to be a multi select
+field and still a drop down, it can now select multiple expenses and
+automatically total in the Amount Field. What do you think ? 2. Change
+the Note Field Placeholder to \"Reference Transaction\". remember to
+focus only on what task i gave you. update the project state after. name
+the latest zip file with pasyal-v2-14-4.zip"
+
+Delivered, both items — and the answer to "What do you think?" on item 1
+is yes, with two refinements (both recorded so the intent is explicit):
+
+1. **"What's it for?" is required — and a multi-select dropdown**
+   (the owner's proposal, adopted). The reason it fixes the owner's
+   observation: a payment recorded through the GENERAL settle-up (no
+   expense link) still left the drill-down's per-expense list showing
+   those expenses — v2-14-3's attribution distributes general payments
+   over the list, but the recorded row itself carries no link, so the
+   history and the "for X" labels say nothing specific and the pairing
+   of payment-to-expense stays implicit. Now the purpose is explicit and
+   mandatory: the field is a dropdown of checkboxes listing every
+   expense still owed between the picked From → To, each with its
+   remaining amount; Select all / Clear controls sit in the panel; the
+   trigger summarises the selection live ("Select expenses…" → "Tokyo
+   hotel — ₱4,800.00" → "2 expenses · ₱8,000.00"); the Amount field
+   auto-totals the selection and turns read-only (deselecting updates
+   it live; the input mirrors the total). Submitting with nothing
+   selected while something IS outstanding is refused: "Pick at least
+   one expense — a payment without one leaves the listed debts
+   unsettled." **The insert writes one row per selected expense** — the
+   settlements table's single `expense_id` column is what multi-select
+   means here: several rows with exact links, not several links on one
+   row. One PostgREST array insert (a single statement — all-or-nothing),
+   each row carrying its expense's exact remaining amount and the same
+   note/reference; every settled expense therefore leaves every list
+   immediately, and the recorded data equals exactly what the dialog
+   displayed. **Refinement 1**: a pair with NOTHING outstanding between
+   them may still record a general payment — FR-SET-03's
+   advance-payment entry (a payment with no pairwise debt behind it
+   yet) stays reachable; the dropdown shows "Nothing outstanding —
+   general payment" and the Amount is manually entered only in that
+   case. **Refinement 2, a consequence the owner should know**: with the
+   amount automatic, a PARTIAL payment of a single expense (less than
+   its remaining amount) is no longer reachable from this dialog — a
+   partial payment is expressed as a subset selection (e.g. pay the
+   train, not the hotel). If per-expense custom amounts are wanted,
+   that is a deliberate follow-up. The drill-down's pair-row Record
+   buttons now open the dialog with the pair's expenses preselected
+   (the amount totals to the row); the expense page's "Pay your share"
+   prefill selects exactly its one expense. The engine
+   (`app/lib/settleup.ts`) and the database are untouched — the
+   v2-14-3 invariant (the surviving options sum to the pair's remaining
+   pairwise debt) is what makes the auto-total exactly the row total,
+   so no new tests were needed there (231 unit tests unchanged).
+2. **The Note field's placeholder is "Reference Transaction"** (the
+   label "Note (optional)" is unchanged — the owner asked for the
+   placeholder only).
+
+Gates re-run on the final tree: lint 0 · typecheck 0 · vitest 231
+passed / 52 skipped (unchanged — no engine change) · build green ·
+budget 172.6/300 KB (±0.0 KB) · mocked Playwright 63 passed + 10
+env-gated (62 + 1 new spec: a two-expenses-one-pair fixture — the
+required-field refusal, both selections totalled at ₱8,000.00, TWO
+posted rows with the exact expense links and amounts, both history
+lines naming their expense, and the drill-down's "Who Ben owes" empty
+afterwards; the v2-14-1 purpose test now picks through the dropdown,
+and the v2-14-2 no-purpose regression moved to a genuinely no-debt
+pair (Ella → Ben) since general payments are only legal there; the
+settlements POST mock accepts array bodies and hands out unique row
+ids so multi-row inserts render without duplicate keys). Visual review
+on the production build via `scripts/visual-v2144.mjs` (screenshots:
+empty state, open panel, both-selected, totalled dialog).
+
+Diff vs the v2-14-3 zip = `balances.vue` + `tests/e2e/pages.spec.ts` +
+`scripts/visual-v2144.mjs` (new) + a one-line no-unused fix in
+`scripts/visual-v2143.mjs` (it shipped failing lint) + this doc. Owner
+action still open from v2-14-1: `supabase db push` for the purpose
+columns.
+
+## Previous state — v2-14-3 (Balances: one recording surface, whole-pair attribution, payer-or-owner recording, 2026-12-05)
+
+The owner's brief (on top of the delivered v2-14-2 baseline), from field
+testing: "Base on pasyal-v2-14-2, here is my observation and i found a
+bug and need to improve. Balances Page: 1. The Net Balances Card and
+Settle Up Card is not the same ? i mean when i record a payment from
+Settle Up it doesn't reflect in Net Balance Member Modal , and when i
+record a payment from the modal , it doubles the owns or owned. What do
+you think the solution ? let's remove the Settle Up Card because the
+member can record a payment from Net Balances Modal ? 2. Can you
+investigate in The Net Balances Modal , its says i owned total of 100 in
+member1 but in the list it has 3 expenses with 100 each, and i think i
+already paid it but it still in the list. can you double check it.
+3. is this a features or a bug , can you check what is the best flow or
+approach , anyone can record a payment of other member ? i mean self and
+the owner of the trip or the admin of the trip should be allowed to
+record the payment, can you check what is the best."
+
+Delivered, the three items plus the one root cause behind all of them:
+
+1. **One recording surface — the Settle-up card is removed** (the
+   owner's proposal, adopted). All three findings traced to a single
+   defect: payments recorded WITHOUT an expense link — exactly what the
+   Settle-up card's Record buttons and the modal's own Record buttons
+   created — DID reduce the pairwise totals (the `member_balances` RPC
+   and the client engine both count every settlement, so the Net
+   balances numbers always moved), but were INVISIBLE to every
+   per-expense view, which subtracted only payments linked to that
+   exact expense. So the modal said "I owed 100" while its expense list
+   still showed three expenses of 100 each — "already paid but still in
+   the list" — and the record dialog's "What's it for?" list kept
+   offering each expense at its full amount, so paying them again
+   double-counted (the owner's "it doubles the owns or owed"). The card
+   is gone; recording now lives in exactly two linked places — the Net
+   balances modal's per-pair rows and the expenses list's per-expense
+   "Record payment" buttons — plus one generic "Record a payment" entry
+   on the now always-rendered Payments card (FR-SET-03 still needs an
+   entry when no pairwise debt exists yet; empty state added). The
+   "All settled" banner and the FR-SET-01 net list are untouched.
+   Owner-directed spec deviations, recorded here: the §6.5 simplified
+   list no longer renders on the screen and the FR-SET-07 share button
+   went with the card — `simplifySettlements` / `settleUpShareText`
+   stay exported and pinned by unit tests, so both are one small commit
+   away if the owner wants them back.
+2. **Whole-pair attribution** (`app/lib/settleup.ts`): for each member
+   pair, `expenseDebtOptions` now subtracts the payments LINKED to each
+   expense first, then distributes the pair's GENERAL payments (no
+   expense link) over the remaining expenses in the caller's display
+   order — first listed, first covered, deterministic. The surviving
+   options always sum to the pair's remaining pairwise debt, so the
+   drill-down's row total, its per-expense list and the record dialog's
+   options can no longer disagree; an expense fully covered by a
+   general payment drops out of the list instead of lingering.
+   `expenseOutstandingMap` (new, replacing the single-expense
+   `expenseOutstandingForMember` — the expenses page is its only
+   caller) applies the same attribution per payer pair, so the expenses
+   list's per-row "Record payment" buttons also retire when covered by
+   any payment, linked or not. Over-coverage still clamps at zero.
+   3 net new unit tests pin it (the exact ₱100-vs-3×₱100 scenario, the
+   mixed linked+general sum invariant, the multi-payer general split),
+   and the old "general payments are deliberately NOT attributed"
+   assertions are inverted to the new policy.
+3. **Who may record a payment — payer or owner, the owner's call.**
+   The best flow, as shipped: the payer records their own payment; the
+   trip owner can record for anyone; the recipient's role stays
+   confirming it (FR-SET-04) — confirmation is the recipient's control,
+   so recording AND confirming don't need to be the same power. The
+   record dialog's From picker is locked to the signed-in member for
+   everyone else (disabled select with a single option plus an
+   explanatory line), and the drill modal's Record buttons appear only
+   where the signed-in member is the payer (their own rows) or the
+   owner — drilling someone else's balance no longer offers buttons
+   that the DB insert policy would reject with a raw RLS error. The DB
+   policy itself (payer, recipient or owner, M2 §8) is deliberately
+   unchanged — no new migration while the hosted project still hasn't
+   pushed v2-14-1's; the recipient-recording path stays reachable
+   through the API but has no UI entry anymore.
+
+Gates re-run on the final tree: lint 0 · typecheck 0 · vitest 231
+passed / 52 skipped (228 + 3 net new engine tests) · build green ·
+budget 172.6/300 KB (±0.0 KB) · mocked Playwright 62 passed + 10
+env-gated (60 + 2 new specs: (a) the attribution scenario — Ella's two
+general payments, the drill-down row total and its expense breakdown
+agree at ₱2,400, the fully-covered counterparty row is gone, and the
+record dialog offers only what is still owed; (b) the non-owner gating —
+a regular member sees Record buttons only on their own debts, the From
+picker is locked to them, the owner-only note shows; the env-gated
+e2e-02's settle-up block now drills the who-owes-whom modal instead of
+the removed card).
+
+The tree had been reverted to a pre-v2-14-1 snapshot by a sandbox
+recycle — restored from `download/pasyal-v2-14-2.zip` and file-diff
+verified before the work. Diff vs the v2-14-2 zip = `balances.vue` +
+`expenses/index.vue` + `settleup.ts` + `settleup.spec.ts` +
+`pages.spec.ts` + `e2e-02.spec.ts` + `scripts/visual-v2143.mjs` (the visual-review
+script) + this doc. Owner action still open
+from v2-14-1: `supabase db push` for the purpose columns.
+
+Shipped as `pasyal-v2-14-3.zip`.
+
+---
+
+## Previous state — v2-14-2 (Balances follow-up: the 400 fix + record-per-expense + readable drill-down, 2026-12-04)
+
+The owner's brief (on top of the delivered v2-14-1 baseline), from field
+testing: "Base on pasyal-v2-14-1, here is my observation and i found a bug
+and my opinion on improvements. Balances Page: 1. Could not find the
+'expense_id' column of 'settlements' in the schema cache … POST
+…/rest/v1/settlements 400 (Bad Request). 2. create a record button on
+each expenses that not yet paid. 3. make the list per line on the balance
+modal not in one to make it readable or improve it to make it readable.
+remember to focus only on what task i gave you."
+
+Delivered, exactly the three items:
+
+1. **The 400 bug fixed at the app layer** — root cause: the v2-14-1
+   record dialog unconditionally sent `expense_id: null` and `note: null`
+   in the insert payload; PostgREST validates every named column against
+   the schema cache, and the owner's hosted database has not applied the
+   v2-14-1 migration, so every payment insert failed — even a plain
+   payment with nothing in "What's it for?". The insert now carries the
+   two columns only when set (plain payments record on any schema), and
+   a purpose-linked insert that still fails (database without the
+   columns) shows the actual fix instead of PostgREST's raw message:
+   apply `20261204000000_v2141_settlement_purpose.sql` (`supabase db
+   push`) or clear "What's it for?". The database-side root cause stays
+   open on the owner's side — `supabase db push` — until then only
+   purpose-linked payments are refused (with that explanation).
+2. **"Record payment" on each not-yet-paid expense** — the expenses list
+   now loads the trip's settlements alongside the expenses (new
+   `settlements` snapshot kind in `app/lib/offline.ts`, the same
+   FR-PWA-03 offline contract; settlements realtime subscription added,
+   so recording a payment makes the button disappear live) and every
+   expense the signed-in member still owes a share of grows a "Record
+   payment" button on its row — a sibling of the row link (a button
+   inside the anchor would be invalid nesting), linking to the v2-14-1
+   `/balances?expense=<id>` prefill. Visibility = `expenseOutstandingForMember`
+   (new pure helper in `app/lib/settleup.ts`): the expense's pairwise
+   allocation minus payments recorded against that exact expense, clamped
+   at zero — an expense the member paid themself, or fully paid back
+   with a linked payment, shows no button. 4 new unit tests pin the
+   policy (payer's own expense = 0, unlinked payments don't count,
+   over-payment clamps, multi-payer sums).
+3. **The drill-down modal is readable** — the per-expense breakdowns under
+   each counterparty row (both "Who X owes" and "Who owes X") now render
+   one expense per line, title left and amount right, instead of a single
+   joined "Hotel ₱200 · Taxi ₱50 · …" line that overflowed and truncated
+   in the narrow modal.
+
+Gates re-run on the final tree: lint 0 · typecheck 0 · vitest 228
+passed / 52 skipped (224 + 4 new engine tests) · build green · budget
+172.6/300 KB (±0.0 KB) · mocked Playwright 60 passed + 10 env-gated (1
+new spec: three record buttons on the §6.6 list, none on the expense the
+viewer paid, hand-off prefill verified; the two v2-14-1 drill-down
+assertions updated to the per-line markup — the row locator still proves
+   the expense name and amount are attached to the counterparty row; and
+the purpose test gained the direct 400 regression — a purpose-less
+payment must POST without the purpose columns at all, key-for-key).
+
+Shipped as `pasyal-v2-14-2.zip`.
+
+---
+
+## Previous state — v2-14-1 (Balances: payment purpose + who-owes-whom, 2026-12-04)
+
+The owner's brief (on top of the delivered v2-13-10 baseline), from
+actual usage of the Balances page: "(1) Sometimes I want to pay only a
+specific expense and not the total expenses, currently the app only
+record the payment but it doesn't say what is the payment for. (2) In
+member balance modal, you don't know who member you need to pay for or
+which member you owned. (3) If you have Positive balance and other member
+paid and you own them, it will just subtract to your positive balance."
+
+Delivered, all three plus a fourth entry point:
+
+1. **Payments say what they are for** — `settlements` gains an optional
+   `expense_id` link and a `note` (≤ 140 chars). The record dialog asks
+   "What's it for?": per-expense options for the picked From → To pair
+   (exact remaining per expense, amount auto-fills), or “General
+   settle-up”; a note field; and a “X owes Y ₱N in total right now”
+   caption so per-expense and total never get confused. The payments
+   history, drill-down lines and the activity log all show
+   "for Tokyo hotel · GCash transfer". One migration
+   (`20261204000000_v2141_settlement_purpose.sql`), pure metadata — the
+   §6.4 net formula, RLS policies and the M2 hardening are untouched.
+2. **The drill-down now leads with direction** — a plain-language
+   statement (“Ben owes ₱4,000.00”) over two sections: “Who Ben owes” /
+   “Who owes Ben”, each row naming the counterparty, the amount, the
+   per-expense breakdown, and a Record button.
+3. **Netting no longer hides direction** — the net list subtitle shows
+   the gross both ways (“owes ₱8,500.00 · gets back ₱4,500.00”) instead
+   of only a netted number. Backed by a new pairwise engine in
+   `app/lib/settleup.ts` (transportation allocation per expense,
+   self-diagonal dropped) whose reconstruction of paid − owed is exact —
+   zero drift, property-proven, and the §6.6 worked examples pinned in
+   the unit suite. Overpayment flips a debt's direction naturally.
+4. **"Pay your share" on the expense detail page** — when the signed-in
+   member still owes a payer for that expense, a button hands off to
+   `/balances?expense=<id>` and the record dialog opens prefilled for
+   exactly that expense (amount capped at the total still owed).
+
+The v2.11 offline contract (balances snapshot + amber stale banner,
+record/confirm/delete online-only with the shared refusal copy) carried
+through unchanged. Gates re-run on the final tree: lint 0 · typecheck 0
+· vitest 224 passed / 52 skipped (12 new unit + property tests) · build
+green · budget 172.6/300 KB (±0.0 KB) · mocked Playwright 59 passed +
+10 env-gated (3 new specs: pairwise direction, purposeful recording,
+expense→balances hand-off).
+
+Process note (second occurrence): the sandbox tree had silently lost
+the v2-1x lineage again (stale pre-v2-13 content). Restored from
+`zip-archive/pasyal-v2-13-10.zip` and byte-verified against the zip
+BEFORE re-applying this work — the diff-the-tree-first rule from the
+v2.3 note is now a hard pre-step for every delivery.
+
+Shipped as `pasyal-v2-14-1.zip`.
+
+---
+
+## Previous state — v2.13-9 (pre-merge review-and-fix pass, 2026-11-25)
 
 The owner's brief (on top of the delivered v2.13-8 baseline):
 "Base on MERGE-CHECKLIST and MERGE-REVIEW-v2-13, review and fix all
@@ -1918,6 +2996,9 @@ date inputs verified fine after that; footer text cleared the tab bar
 | D49 | **The SEO surface for pasyalph.com (v2.12):** the owner asked to make the production app findable "when they research this kind of system, app, web app, features" and for guidance on the Google/marketing side. Implemented: the landing page carries the full crawler contract in its prerendered HTML — keyword-bearing title set verbatim (page-level `titleTemplate: null` after discovering the config's function template only applies post-hydration, so raw-HTML crawlers were reading bare titles), meta description, canonical + og:url from a single-source `runtimeConfig.public.siteUrl` (default `https://pasyalph.com`, `NUXT_PUBLIC_SITE_URL` override), Open Graph + `summary_large_image` Twitter tags with a generated 1200×630 brand card (`public/images/og-card.png`, PIL generator committed, excluded from the SW precache), and WebApplication JSON-LD (TravelApplication + featureList + free offer, no aggregateRating — fake ratings are a penalty risk). New prerendered Nitro routes `/robots.txt` (landing + `/auth` crawlable; the ssr:false session shells and the API disallowed — crawlers would see empty divs there) and `/sitemap.xml` (one URL — the landing — build-date lastmod). Optional `NUXT_PUBLIC_GOOGLE_SITE_VERIFICATION`/`NUXT_PUBLIC_BING_SITE_VERIFICATION` metas as the no-DNS verification fallback. The owner's half is `docs/seo-guide.md` (GSC domain verification + sitemap + request indexing, Bing import covering DuckDuckGo/Yahoo, social debugger re-scrapes, analytics options, Product Hunt/PWABuilder/communities/blog marketing surfaces, anti-patterns, maintenance). Verified by `scripts/verify-seo-v212.mjs` (19 checks against the production build) + 2 new e2e specs | v2.12 (2026-11-21) | Owner request: "i want to improve its SEO so it can find it in the internet easily when they research this kind of system, app, web app, features, etc. guide me also what should i do in my end… domain name: pasyalph.com" | Owner request (SEO) |
 | D50 | **The liquid glass material system (v2.13):** the owner asked for the iOS-26 liquid-glass look with full-page consistency and freedom on the design ("i trust you"), function untouchable. Instead of restyling pages one by one, the pass builds four shared materials in `tailwind.css` (`.glass` resting surfaces without blur — backdrop-filter on list cards would tax scroll for nothing; `.glass-blur` frosted floating surfaces at 64% over the scrim; `.glass-btn` one control material; `.ios-material` redefined as the chrome) driven by shared `--glass-*`/`--btn-sheen` tokens and ≤9% emerald canvas washes, then lets the primitives (Card/Badge/Button/Input/Switch/Dialog/EmptyState/one `.field`) propagate the language to every page. The tab bar becomes a floating capsule; the expenses toolbar becomes a stat strip (total-first, member-initial cluster — the reference's per-head figure deliberately NOT copied: it is only correct for uniform equal splits and this app has exact/percentage/shares); the trips badge moves under the meta line (reference layout). **Dark mode goes live** via a client-only plugin wiring `.dark` to `prefers-color-scheme` — until v2-13 the class was never set anywhere, so the entire contrast-verified dark theme was unreachable; `color-scheme` added for native controls. One real UX gap found and fixed during the visual pass: the Record-a-payment "To" select rendered blank on a generic open (now a "Select member" placeholder; submit guard unchanged). Zero spec edits: every DOM contract held unchanged | v2.13 (2026-11-21) | Owner request: "i want the liquid glass design on IOS 27 of latest iPhone… all the buttons, toggle, cards, and other functions and design should be consistent in all pages… focus on the design and not in the function or logic" | Owner request (UI/UX) |
 | D51 | **The Expenses page owner-pass (v2.13 follow-up):** three requests, one page. (1) The stat card becomes two purposeful rows — small-caps count label + member-initial cluster up top, big tabular total + Add action below — killing the single flex-wrap line whose unpredictable wrapping was the owner's "not properly aligned" report (the reference's per-head figure still deliberately absent, D50). (2) The filters move behind a `Filter` pill into the shared glass sheet: category / member / date-range on the same reactive refs (FR-EXP-10 unchanged, live-apply), an active-count dot on the pill, Clear all + Done in the footer; the toolbar becomes search-with-magnifier + that pill (the reference layout). The owner says "member", so the aria-label becomes "Filter by member" (options "Paid by X" keep the payer semantics). (3) Every row is three columns — a 40-px category icon tile (stroked line icon per category, `role="img"` aria-label), title + ONE meta line, amount + split-type pill; the category Badge is replaced by the tile, and a new `formatDateShort` ("Nov 11", month-day, in `app/lib/trips.ts`, unit-tested) plus measured geometry (rows `px-3 py-3` `gap-2.5`, 11-px caption meta) keeps the full "Nov 11 · paid by X · N sharers" on one line at 390 px (176.7 px in 177 px; longer names wrap cleanly at a space). The e2e UI-06 contract updated to open the sheet first (labels + a real category filter + search combine) — the only test edit | v2.13 Expenses follow-up (2026-11-22) | Owner request: "the first card 'Expenses' is not properly aligned… change the filter, when the button clicked, you can filter the category, member, and date range… Make the each expenses have 3 column. icon | Information Value | Price & how it split" | Owner request (UX) |
+| D52 | **Settlement purpose + pairwise who-owes-whom (v2-14-1):** `settlements.expense_id`/`note` are pure metadata — the §6.4 net formula and every RLS policy are untouched (the linked expense is validated by the existing BEFORE INSERT/UPDATE guard, redefined in place); the pairwise views are display-layer only, computed client-side from rows the page already loads — the authoritative nets still come from `member_balances` exactly as before. The pairwise allocation solves each expense as a transportation problem (shares × payments) with the §6.5 greedy matcher, dropping the self-diagonal cell — the invariant "Σ pairwise cells reconstruct paid − owed exactly" is property-proven (2 × 500 random datasets) and pinned on the §6.6/§6.6b datasets. General (unlinked) payments are deliberately NOT attributed to specific expenses for the per-expense prefill (only payments that explicitly named the expense reduce its option); the prefill is additionally capped at the pair's total remaining debt, so the two numbers can never contradict | v2-14-1 (2026-12-04) | Owner report: the three Balances-page confusions; "kindly check first if the app already have this function… If not, you can fix and improve it" | Owner request (UX/data) |
+| D53 | **The v2-14-2 fix pair: conditional purpose columns + per-expense outstanding (v2-14-2):** the settlements insert sends `expense_id`/`note` ONLY when set — PostgREST validates every named column against the schema cache, so `expense_id: null` on a database without the v2-14-1 migration rejected the whole insert (the owner's 400); plain payments therefore record on ANY schema, and a purpose-linked insert that still fails surfaces the actual fix (apply the migration / `supabase db push`) instead of the raw PGRST204. The expenses-list "Record payment" button shows exactly when `expenseOutstandingForMember` > 0: the expense's pairwise allocation minus payments RECORDED AGAINST THAT EXACT EXPENSE, clamped at zero — general (unlinked) payments deliberately do not clear a specific expense's button (the same non-attribution policy as the "What's it for?" options, D52), the payer's own expense never shows a button (self-diagonal cancels), and the hand-off goes to the existing `/balances?expense=<id>` prefill rather than a new dialog — one recording flow, two entry points. The button sits as a SIBLING of the row link (a button inside the anchor is invalid interactive nesting); the trip's settlements ride along with the expenses tab under a new `settlements` snapshot kind (the same FR-PWA-03 contract, so the button's truth survives offline) | v2-14-2 (2026-12-04) | Owner report: "i found a bug … Could not find the 'expense_id' column … 400 (Bad Request); create a record button on each expenses that not yet paid; make the list per line on the balance modal not in one to make it readable" | Owner report (bug + UX) |
+| D54 | **The v2-14-11 answer — improve, don't remove, but fix the geometry the button lived in:** the per-row payment entry stays (it was the owner's own v2-14-2 ask; removal buries the flow two navigations deep) but is reborn as a compact soft-tinted "Pay ₱X" chip (h-7, 11-px semibold tabular, banknote icon, bg-primary/10 — the D51 token pairing) on a trailing line right-aligned under the amount column, carrying the exact outstanding amount (the number the dialog prefills) instead of 141 px of outlined chrome; same href hand-off, attribution (D53) and offline truth, sibling placement, aria-name "Record payment for <title> — pay ₱X". The measurement that reframed the whole complaint: the expenses page root was still the v2-14-9 bare single-column grid, and the REBUILT v2-14-10 tree measured docScrollW = 473 on a 390-px phone — the page had a sideways scroll all along and the record buttons were half off-screen, so the "not appealing" verdict was as much the blowout as the button's weight; grid-cols-1 (minmax(0,1fr)) now covers the root + the filter sheet's single-column grids, and the row's middle column grew from 97–108 px truncated to 177–187 px whole. The same delivery converts the expense-detail "Pay your share" to the v2-13-3 plain-Button pattern (was the last as-child + NuxtLink anchor in that header — the anchor/button merge is what drifted in height on the owner's device); the e2e assertion follows the element (link role → button role), the v2-14-2 href-locator spec untouched | v2-14-11 (2026-12-06) | Owner report: "the 'Record Payment' button in the list is not Visually Appealing to my eyes, what is the best solution … remove … or improve the button to make it aesthetic UI/UX? 2. the 'Pay your share' button inside the Expenses Details is not same height with the other button like the edit and delete" | Owner report (UX) |
 
 ---
 

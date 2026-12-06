@@ -23,9 +23,33 @@
  *
  * v2-13-3 (2026-11-22, owner-requested): the member cluster caps at
  * three badges; the rest of the roster folds into a "+N more" chip.
+ *
+ * v2-14-2 (2026-12-04, owner-requested): every expense the signed-in
+ * member still owes a share of grows a "Record payment" button right on
+ * its row — the hand-off to /balances?expense=<id> opens the record
+ * dialog prefilled for exactly that expense ("pay only this expense",
+ * not the total). The trip's settlements ride along with the same
+ * offline snapshot contract as the expenses themselves.
+ *
+ * v2-14-3 (owner-reported): "still owed" now counts GENERAL payments
+ * too (engine expenseOutstandingMap): a payment recorded from the
+ * balances modal without naming an expense retires the buttons for the
+ * expenses it covers, in the list's display order — the per-row view,
+ * the drill-down list and the record dialog all derive from the same
+ * attribution and can no longer disagree.
+ *
+ * v2-14-11 (owner, aesthetic): the per-row "Record payment" outline
+ * button became a compact soft-tinted chip ("Pay ₱…" — the exact amount
+ * still owed for that expense) riding a trailing line under the amount
+ * column, so the v2-13 three-column row keeps its full width; same
+ * hand-off, same attribution. This also finally applied the v2-14-9
+ * grid-cols-1 lesson to THIS page: the root grid's implicit auto track
+ * had sized to the rows' max-content (473 px measured on the delivered
+ * v2-14-10 page — a sideways scroll on a 390-px phone all along).
  */
 import { EXPENSE_CATEGORIES, categoryLabel, type ExpenseCategory } from '~/lib/expenses'
 import { formatDateShort, formatMoneyMinor, initialOf } from '~/lib/trips'
+import { expenseOutstandingMap, type PairwiseExpense } from '~/lib/settleup'
 import {
   OFFLINE_NO_SNAPSHOT,
   browserOffline,
@@ -36,12 +60,13 @@ import {
   snapshotKey,
   type MergedExpense,
 } from '~/lib/offline'
-import type { ExpenseWithChildren } from '~/types/database.types'
+import type { ExpenseWithChildren, Settlement } from '~/types/database.types'
 
 definePageMeta({ middleware: 'auth' })
 
 const route = useRoute()
 const supabase = useSupabase()
+const user = useSupabaseUser()
 const tripId = route.params.id as string
 
 const {
@@ -51,6 +76,7 @@ const {
   load,
   isArchived,
   currencyExponent,
+  myMembership,
 } = useTripData(tripId)
 
 const { entries: queueEntries } = useOfflineQueue()
@@ -61,6 +87,79 @@ const expenses = ref<ExpenseWithChildren[]>([])
 const loading = ref(true)
 const loadError = ref('')
 const stale = ref(false)
+
+// ── Trip payments (v2-14-2) ───────────────────────────────────────────
+// The per-row record buttons need the payments recorded against each
+// expense, so the trip's settlements ride along with the same offline
+// snapshot contract as the expenses themselves (FR-PWA-03).
+const settlements = ref<Settlement[]>([])
+
+async function loadSettlements() {
+  if (browserOffline()) {
+    const snap = readSnapshot<Settlement[]>(
+      window.localStorage,
+      snapshotKey('settlements', tripId),
+    )
+    settlements.value = snap?.data ?? []
+    return
+  }
+
+  const { data, error } = await supabase
+    .from('settlements')
+    .select('*')
+    .eq('trip_id', tripId)
+    .order('created_at', { ascending: false })
+
+  if (error) {
+    // Secondary load (v2-14-2): the list itself renders from expenses;
+    // offline restores the snapshot, and any other error just keeps the
+    // last known payments rather than failing the whole tab.
+    if (import.meta.client && isNetworkError(error.message)) {
+      const snap = readSnapshot<Settlement[]>(
+        window.localStorage,
+        snapshotKey('settlements', tripId),
+      )
+      if (snap) settlements.value = snap.data
+    }
+    return
+  }
+
+  settlements.value = (data as Settlement[]) ?? []
+  if (import.meta.client) {
+    saveSnapshot(window.localStorage, snapshotKey('settlements', tripId), data ?? [], Date.now())
+  }
+}
+
+/** The payments shape the pairwise engine consumes (v2-14-1 engine). */
+const pairwiseSettlements = computed(() =>
+  settlements.value.map((s) => ({
+    fromMemberId: s.from_member_id,
+    toMemberId: s.to_member_id,
+    amountMinor: s.amount_base_minor,
+    expenseId: s.expense_id,
+  })),
+)
+
+/** The pairwise shape the engine consumes, for every loaded expense. */
+const pairwiseExpensesAll = computed<PairwiseExpense[]>(() =>
+  expenses.value.map((expense) => ({
+    id: expense.id,
+    payers: expense.expense_payers.map((p) => ({ memberId: p.member_id, amountMinor: p.amount_minor })),
+    splits: expense.expense_splits.map((s) => ({
+      memberId: s.member_id,
+      owedBaseMinor: s.owed_base_minor,
+    })),
+  })),
+)
+
+/** What the signed-in member still owes per expense ("not yet paid"),
+ * counting linked AND general payments (v2-14-3 — same attribution as
+ * the balances modal and the record dialog). */
+const unpaidByExpense = computed(() => {
+  const me = myMembership.value?.id
+  if (!me || !user.value) return new Map<string, number>()
+  return expenseOutstandingMap(pairwiseExpensesAll.value, pairwiseSettlements.value, me)
+})
 
 /** Loaded (or snapshotted) rows + queued offline writes (§10.2). */
 const displayed = computed<MergedExpense[]>(() =>
@@ -133,15 +232,24 @@ async function loadExpenses() {
 
 onMounted(async () => {
   if (!trip.value) await load()
-  await loadExpenses()
+  await Promise.all([loadExpenses(), loadSettlements()])
 })
 
 // Every write goes through save_expense / delete_expense, which always
 // touch the expenses row itself — so one subscription covers payer and
-// split changes too (FR-TRIP-04 pattern).
-useRealtimeTables([{ table: 'expenses', filter: `trip_id=eq.${tripId}` }], () => {
-  loadExpenses()
-})
+// split changes too (FR-TRIP-04 pattern). Payments count too now
+// (v2-14-2): recording one changes which rows still show the record
+// button, and realtime keeps every open expenses tab honest.
+useRealtimeTables(
+  [
+    { table: 'expenses', filter: `trip_id=eq.${tripId}` },
+    { table: 'settlements', filter: `trip_id=eq.${tripId}` },
+  ],
+  () => {
+    loadExpenses()
+    loadSettlements()
+  },
+)
 
 // Offline-queued writes sync in the background: reload when they land
 // (E2E-08: the synced expense appears without a manual refresh).
@@ -268,7 +376,15 @@ function categoryIconPaths(category: string): readonly string[] {
 </script>
 
 <template>
-  <div class="grid gap-4">
+  <div class="grid grid-cols-1 gap-4">
+    <!-- v2-14-11: grid-cols-1 (minmax(0,1fr)) on the page root — the
+         v2-14-9 grid-blowout lesson, applied here only now: the bare
+         single-column grid sized its implicit auto track to the rows'
+         max-content, which measured 473 px on the delivered v2-14-10 page
+         (the 141-px record buttons plus the stat card pushed it past the
+         390-px phone — the page had a sideways scroll all along; with the
+         pay chip it was 430 px). With the constrained track the rows' own
+         min-w-0/truncate/shrink-0 rules do the fitting. -->
     <!-- ── Stat card (v2-13 Expenses pass) ────────────────────────────
          Two purposeful rows instead of one wrapping line: the count
          label + member cluster up top, the trip's headline total + the
@@ -371,8 +487,8 @@ function categoryIconPaths(category: string): readonly string[] {
             Narrow the list by category, member, or date range.
           </DialogDescription>
         </DialogHeader>
-        <div class="grid gap-4">
-          <div class="grid gap-1.5">
+        <div class="grid grid-cols-1 gap-4">
+          <div class="grid grid-cols-1 gap-1.5">
             <Label for="filter-category" class="text-muted-foreground text-xs font-medium uppercase tracking-wide">Category</Label>
             <select
               id="filter-category"
@@ -386,7 +502,7 @@ function categoryIconPaths(category: string): readonly string[] {
               </option>
             </select>
           </div>
-          <div class="grid gap-1.5">
+          <div class="grid grid-cols-1 gap-1.5">
             <Label for="filter-member" class="text-muted-foreground text-xs font-medium uppercase tracking-wide">Member</Label>
             <select
               id="filter-member"
@@ -401,11 +517,11 @@ function categoryIconPaths(category: string): readonly string[] {
             </select>
           </div>
           <div class="grid grid-cols-2 gap-3">
-            <div class="grid gap-1.5">
+            <div class="grid grid-cols-1 gap-1.5">
               <Label for="filter-from" class="text-muted-foreground text-xs font-medium uppercase tracking-wide">From</Label>
               <Input id="filter-from" v-model="filterFrom" aria-label="From date" type="date" />
             </div>
-            <div class="grid gap-1.5">
+            <div class="grid grid-cols-1 gap-1.5">
               <Label for="filter-to" class="text-muted-foreground text-xs font-medium uppercase tracking-wide">To</Label>
               <Input id="filter-to" v-model="filterTo" aria-label="To date" type="date" />
             </div>
@@ -482,41 +598,84 @@ function categoryIconPaths(category: string): readonly string[] {
             </span>
           </div>
         </div>
-        <NuxtLink
-          v-else
-          :to="`/trips/${tripId}/expenses/${expense.id}`"
-          class="flex items-center gap-2.5 px-3 py-3 transition-colors duration-150 active:bg-accent/60"
-        >
-          <span
-            class="border-border/60 bg-primary/10 text-primary flex size-10 shrink-0 items-center justify-center rounded-xl border"
-            role="img"
-            :aria-label="categoryLabel(expense.category)"
+        <!-- v2-14-11 (owner, aesthetic): the row keeps the v2-13 three-column
+             geometry at FULL width again — the old inline "Record payment"
+             pill (141 px measured) and its first v2-14-11 draft (a 124-px
+             inline chip) both stole that much from the title/meta column
+             once the v2-14-9 grid fix below made the page actually fit
+             390 px (the title column was left ~60-100 px, truncating
+             "Train to Kyoto" to "Train to K..."). The pay chip now rides a
+             trailing line right-aligned under the amount column — money
+             with money — so the middle column reads fully and the chip
+             reads as a quiet status-plus-action, not a heavy control
+             repeated on every unpaid row. -->
+        <div v-else>
+          <NuxtLink
+            :to="`/trips/${tripId}/expenses/${expense.id}`"
+            class="flex min-w-0 items-center gap-2.5 px-3 py-3 transition-colors duration-150 active:bg-accent/60"
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-              class="size-[18px]"
+            <span
+              class="border-border/60 bg-primary/10 text-primary flex size-10 shrink-0 items-center justify-center rounded-xl border"
+              role="img"
+              :aria-label="categoryLabel(expense.category)"
             >
-              <path v-for="(d, i) in categoryIconPaths(expense.category)" :key="i" :d="d" />
-            </svg>
-          </span>
-          <div class="min-w-0 flex-1">
-            <p class="truncate text-[15px] font-semibold">{{ expense.title }}</p>
-            <p class="text-muted-foreground mt-0.5 text-[11px] leading-4">
-              {{ formatDateShort(expense.expense_date) }} · paid by {{ payerLabel(expense) }} ·
-              {{ expense.expense_splits.length }} {{ expense.expense_splits.length === 1 ? 'sharer' : 'sharers' }}
-            </p>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+                class="size-[18px]"
+              >
+                <path v-for="(d, i) in categoryIconPaths(expense.category)" :key="i" :d="d" />
+              </svg>
+            </span>
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-[15px] font-semibold">{{ expense.title }}</p>
+              <p class="text-muted-foreground mt-0.5 text-[11px] leading-4">
+                {{ formatDateShort(expense.expense_date) }} · paid by {{ payerLabel(expense) }} ·
+                {{ expense.expense_splits.length }} {{ expense.expense_splits.length === 1 ? 'sharer' : 'sharers' }}
+              </p>
+            </div>
+            <div class="flex shrink-0 flex-col items-end gap-1">
+              <span class="text-[15px] font-semibold tabular-nums">{{ money(expense.base_amount_minor) }}</span>
+              <Badge variant="outline">{{ splitBadge(expense) }}</Badge>
+            </div>
+          </NuxtLink>
+          <!-- v2-14-2 (owner): this expense is not yet paid for the signed-in
+               member — a payment entry on the row hands off to the balances
+               record dialog prefilled for exactly this expense. Sibling of
+               the row link (a button inside the anchor is invalid nesting),
+               so the tap targets stay separate; it sits on its own trailing
+               line (see the comment above) under the amount column. -->
+          <div
+            v-if="!isArchived && unpaidByExpense.has(expense.id)"
+            class="flex justify-end pr-3 pb-2.5"
+          >
+            <NuxtLink
+              :to="`/trips/${tripId}/balances?expense=${expense.id}`"
+              class="bg-primary/10 text-primary hover:bg-primary/15 active:bg-primary/20 flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition-all duration-200 ease-ios select-none active:scale-[0.97] outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+              :aria-label="`Record payment for ${expense.title} — pay ${money(unpaidByExpense.get(expense.id) ?? 0)}`"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+                class="size-[12px]"
+              >
+                <rect x="2.5" y="6" width="19" height="12" rx="2.5" />
+                <circle cx="12" cy="12" r="2.5" />
+              </svg>
+              Pay {{ money(unpaidByExpense.get(expense.id) ?? 0) }}
+            </NuxtLink>
           </div>
-          <div class="flex shrink-0 flex-col items-end gap-1">
-            <span class="text-[15px] font-semibold tabular-nums">{{ money(expense.base_amount_minor) }}</span>
-            <Badge variant="outline">{{ splitBadge(expense) }}</Badge>
-          </div>
-        </NuxtLink>
+        </div>
       </template>
       </div>
     </div>
