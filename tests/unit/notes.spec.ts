@@ -7,6 +7,11 @@
  * card order is deterministic for every member — important notes first,
  * then the rest in the order they were written, id as the stable
  * tie-break (the same guarantee the itinerary list carries).
+ *
+ * v2-14-14: the per-author avatar palette (noteAvatarClass) is gone —
+ * the avatar chip speaks the app's one emerald accent now (the
+ * component's own tokens) — so only the initials helper stays tested
+ * here.
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -15,7 +20,6 @@ import {
   importantNotes,
   initialsOf,
   normalizeNoteBody,
-  noteAvatarClass,
   orderNotes,
   validateNoteBody,
 } from '../../app/lib/notes'
@@ -143,44 +147,6 @@ describe('initialsOf', () => {
     expect(initialsOf('  Ben   Carter  ')).toBe('BC')
     expect(initialsOf('')).toBe('?')
     expect(initialsOf('   ')).toBe('?')
-  })
-})
-
-describe('noteAvatarClass', () => {
-  it('is stable — the same author is the same color on every call', () => {
-    const first = noteAvatarClass('00000000-0000-4000-8000-0000000000a2')
-    expect(noteAvatarClass('00000000-0000-4000-8000-0000000000a2')).toBe(first)
-    expect(noteAvatarClass('00000000-0000-4000-8000-0000000000a2')).not.toBe(undefined)
-  })
-
-  it('always answers one of the palette classes (a real Tailwind class)', () => {
-    const PALETTE = [
-      'bg-teal-600',
-      'bg-sky-600',
-      'bg-violet-600',
-      'bg-rose-600',
-      'bg-amber-600',
-      'bg-emerald-600',
-      'bg-indigo-600',
-      'bg-slate-600',
-    ]
-    const keys = Array.from({ length: 64 }, (_, i) => `member-${i}`)
-    for (const cls of keys.map((k) => noteAvatarClass(k))) {
-      expect(PALETTE).toContain(cls)
-    }
-  })
-
-  it('spreads authors across the palette — distinct authors are not all the same color', () => {
-    const classes = new Set(
-      Array.from({ length: 32 }, (_, i) => noteAvatarClass(`author-number-${i}`)),
-    )
-    expect(classes.size).toBeGreaterThan(1)
-  })
-
-  it('keys by name when the account id is unknown (former members)', () => {
-    expect(noteAvatarClass('name:Former member')).toBe(noteAvatarClass('name:Former member'))
-    // A different former member (different name) may land elsewhere.
-    expect(typeof noteAvatarClass('name:Someone Else')).toBe('string')
   })
 })
 

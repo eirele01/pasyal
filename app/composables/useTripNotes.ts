@@ -30,9 +30,19 @@ import {
  *     and itinerary edits, not this v2-14-10 feature): the composable
  *     refuses to run them offline with a clear message instead of
  *     failing silently (§10.2).
+ *
+ * v2-14-14 (owner pass): inserts now carry the author. Every note
+ * footer used to read "Former member" because nothing ever set
+ * created_by (the client sent only trip_id/body/important and the
+ * v2-14-10 column has no default) — the profiles embed came back
+ * empty for every note. The insert sends the signed-in user's id now,
+ * and the 20261206140000 migration stamps it from the JWT server-side
+ * too (the itinerary updated_by pattern), so the author is recorded
+ * even for clients that skip the field.
  */
 export function useTripNotes(tripId: string) {
   const supabase = useSupabase()
+  const user = useSupabaseUser()
 
   const notes = ref<NoteWithAuthor[]>([])
   const notesLoading = ref(true)
@@ -115,9 +125,19 @@ export function useTripNotes(tripId: string) {
 
     if (browserOffline()) return OFFLINE_BLOCKED_MESSAGE
 
-    const { error } = await supabase
-      .from('trip_notes')
-      .insert({ trip_id: tripId, body, important: input.important ?? false })
+    // v2-14-14: the author travels with the insert (the server-side
+    // trigger stamps created_by from the JWT anyway — this keeps the
+    // request honest and the footer correct even before the migration
+    // is applied). Legacy rows with no author keep the fallback label.
+    const row: {
+      trip_id: string
+      body: string
+      important: boolean
+      created_by?: string
+    } = { trip_id: tripId, body, important: input.important ?? false }
+    if (user.value?.id) row.created_by = user.value.id
+
+    const { error } = await supabase.from('trip_notes').insert(row)
     if (error) return error.message
     await load()
     return null

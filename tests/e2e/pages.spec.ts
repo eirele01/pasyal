@@ -2227,6 +2227,10 @@ async function notesRoute(route: Route) {
     const method = route.request().method()
 
     if (method === 'POST') {
+      // v2-14-14: the DB stamps created_by from the JWT (the
+      // 20261206140000 trigger), and the client sends the author too —
+      // the mock answers with the signed-in owner the way the server
+      // would, so the created row's footer reads "You".
       const body = route.request().postDataJSON() as { body: string; important?: boolean }
       const id = `00000000-0000-4000-8000-0000000000n${NOTES_STATE.notes.length + 1}`
       const row = mockNoteRow(id, body.body, body.important ?? false, new Date().toISOString())
@@ -2334,6 +2338,101 @@ test('the Members tab offers a Notes card with create, pin, edit and delete (v2-
   await expect(card.getByText('Book the 10-seater van before Friday.')).toHaveCount(0)
   // The seeded note is untouched by all of the above.
   await expect(card.getByText('Meet at Terminal 3, 06:15 — allow for traffic.')).toBeVisible()
+})
+
+// ══════════════════════════════════════════════════════════════════════
+// v2-14-14 — the Members tab's Notes card on a phone screen (owner pass)
+// ══════════════════════════════════════════════════════════════════════
+// The owner's six asks, verified at a 390×844 viewport: the compose hint
+// is hidden (no keyboard to hint at), the footer is ONE line (a long
+// author truncates instead of wrapping), and Edit/Delete live behind
+// the ellipses popover while Copy stays inline. The create POST carries
+// the author — the "Former member" root cause is closed end-to-end.
+
+test.describe('Members tab Notes card on a phone screen (v2-14-14)', () => {
+  test.use({ viewport: { width: 390, height: 844 } })
+
+  test('one-line footer, hidden shortcut hint, Edit/Delete behind the ellipses popover', async ({
+    page,
+  }) => {
+    NOTES_STATE.notes = [
+      mockNoteRow(
+        '00000000-0000-4000-8000-0000000000p1',
+        'Meet at Terminal 3, 06:15 — allow for traffic.',
+        false,
+        '2026-03-01T08:00:00Z',
+      ),
+      // A long author name: the meta line must truncate, never wrap.
+      {
+        id: '00000000-0000-4000-8000-0000000000p2',
+        trip_id: TRIP_ID,
+        body: 'Book the van before Friday.',
+        important: false,
+        created_by: '00000000-0000-4000-8000-0000000000e9',
+        created_at: '2026-03-01T09:00:00Z',
+        updated_at: '2026-03-01T09:00:00Z',
+        created_by_profile: { display_name: 'Ferdinand Maximilian Dela Cruz III' },
+      },
+    ]
+    const postedBodies: Array<Record<string, unknown>> = []
+    page.on('request', (req) => {
+      if (req.url().includes('/rest/v1/trip_notes') && req.method() === 'POST')
+        postedBodies.push(req.postDataJSON() as Record<string, unknown>)
+    })
+    await signInWithTrip(page, `/trips/${TRIP_ID}`, notesRoute)
+
+    const card = page.getByTestId('notes-card')
+    const row = card.locator('li', { hasText: 'Meet at Terminal 3' })
+    const longRow = card.locator('li', { hasText: 'Book the van before Friday.' })
+
+    // 1. The shortcut hint is hidden on a phone — no keyboard, no hint.
+    await expect(card.getByText('Ctrl + Enter')).toBeHidden()
+
+    // 2. The footer carries the CREATOR's name (a long one truncates).
+    await expect(card.getByText('Ferdinand Maximilian Dela Cruz III')).toBeVisible()
+    await expect(card.getByText('You', { exact: true })).toBeVisible()
+
+    // 3. One line: the meta paragraph never grows a second row, and the
+    //    long name truncates (scrollWidth beyond the clipped box).
+    const metaHeights = await card.locator('footer > p').evaluateAll(
+      (els) => els.map((el) => el.getBoundingClientRect().height),
+    )
+    for (const h of metaHeights) expect(h).toBeLessThanOrEqual(24)
+    const truncates = await longRow
+      .locator('footer p span.truncate')
+      .evaluate((el) => el.scrollWidth > el.clientWidth)
+    expect(truncates).toBe(true)
+
+    // 4. On the phone the text buttons are gone; the ellipses carries
+    //    Edit/Delete in its popover menu (Copy stays inline).
+    await expect(row.getByRole('button', { name: 'Edit', exact: true })).toBeHidden()
+    await expect(row.getByRole('button', { name: 'Delete', exact: true })).toBeHidden()
+    await row.getByRole('button', { name: 'Note actions' }).click()
+    const menu = page.getByRole('menu')
+    await expect(menu).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'Edit note' })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'Delete note' })).toBeVisible()
+
+    // 5. Edit rides the popover: the row becomes the editor as before.
+    await menu.getByRole('menuitem', { name: 'Edit note' }).click()
+    await expect(menu).toHaveCount(0)
+    await card.getByLabel('Edit note').fill('Meet at Terminal 3, 06:15 — bring the tickets.')
+    await card.getByRole('button', { name: 'Save note' }).click()
+    await expect(card.getByText('Meet at Terminal 3, 06:15 — bring the tickets.')).toBeVisible()
+
+    // 6. Delete rides the same popover; the confirm dialog is unchanged.
+    await longRow.getByRole('button', { name: 'Note actions' }).click()
+    await menu.getByRole('menuitem', { name: 'Delete note' }).click()
+    await page.getByRole('button', { name: 'Delete note' }).click()
+    await expect(card.getByText('Book the van before Friday.')).toHaveCount(0)
+
+    // 7. A note created on the phone POSTs WITH the author — the
+    //    "Former member" root cause is closed at the source.
+    await card.getByLabel('New note').fill('Packing cubes are in the blue bin.')
+    await card.getByRole('button', { name: 'Add note' }).click()
+    await expect(card.getByText('Packing cubes are in the blue bin.')).toBeVisible()
+    expect(postedBodies.at(-1)?.created_by).toBe(OWNER_ID)
+  })
 })
 
 // ══════════════════════════════════════════════════════════════════════

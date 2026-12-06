@@ -15,6 +15,10 @@
  * pill, Ctrl + Enter hint, Add note — the shortcut actually works),
  * Important / Other-notes section headers with count badges, and every
  * note rendered as its own card (the member/TripNoteRow restyle).
+ *
+ * v2-14-14 (owner pass, phone screen): the compose card's "Ctrl +
+ * Enter" hint hides below sm — a phone has no keyboard, so the hint
+ * was noise there (it stays for sm+ where the shortcut makes sense).
  */
 import { buildInviteUrl, initialOf, roleLabel } from '~/lib/trips'
 import { MAX_NOTE_BODY_LENGTH, importantNotes, orderNotes } from '~/lib/notes'
@@ -393,7 +397,8 @@ async function confirmDeleteNote() {
         <!-- Compose (v2-14-12): one field-well card — the textarea over
              its own action row, the owner's reference design ("Pin as
              important" pill, Ctrl + Enter hint, Add note). Hidden on
-             archived trips (BR-03). -->
+             archived trips (BR-03). v2-14-14: the shortcut hint is
+             sm+ only — a phone has no keyboard to hint at. -->
         <form v-if="!isArchived" class="grid grid-cols-1 gap-2" @submit.prevent="submitNewNote">
           <div
             class="rounded-lg border border-input bg-card/55 shadow-[inset_0_1px_2px_rgb(3_18_12/0.05)] transition-[color,box-shadow,border-color] outline-none focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50"
@@ -444,7 +449,9 @@ async function confirmDeleteNote() {
                 Pin as important
               </label>
               <div class="flex items-center gap-2.5">
-                <span class="text-[10px] font-medium text-muted-foreground/80">
+                <!-- v2-14-14: hidden below sm — phones have no keyboard;
+                     the shortcut itself still works wherever one does. -->
+                <span class="hidden text-[10px] font-medium text-muted-foreground/80 sm:inline">
                   Ctrl + Enter
                 </span>
                 <Button type="submit" size="sm" :disabled="addingNote">

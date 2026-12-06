@@ -58,13 +58,19 @@ export function importantNotes<
   return orderNotes(notes).filter((n) => n.important)
 }
 
-// ── v2-14-12: the reference-design restyle's pure helpers ────────────
+// ── v2-14-12 / v2-14-14: the note card's pure helpers ──────────────
 
 /**
  * Author initials for a note card's avatar: two-word names take the
  * first and last word's initials ("Maria S." → "MS"), a single word
  * renders its first letter, and a departed author's "Former member"
- * label reads "FM" — the reference design's avatar convention.
+ * label reads "FM".
+ *
+ * v2-14-14: the avatar chip speaks the app's ONE accent — the emerald
+ * primary tint for a known author, quiet muted gray for a departed one
+ * — instead of the per-author palette the reference design used (the
+ * owner asked for the app's accent for consistency), so this helper
+ * only feeds the initials now.
  */
 export function initialsOf(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean)
@@ -72,31 +78,6 @@ export function initialsOf(name: string): string {
   const last = words.length > 1 ? (words[words.length - 1]?.charAt(0) ?? '') : ''
   const initials = `${first}${last}`.toUpperCase()
   return initials || '?'
-}
-
-/** The note-avatar tints — one calm, certain color per author (the
- *  reference design's teal/blue/gray circles), all AA-safe with white
- *  9-px initials on top. Literal strings so Tailwind sees the classes. */
-const NOTE_AVATAR_CLASSES = [
-  'bg-teal-600',
-  'bg-sky-600',
-  'bg-violet-600',
-  'bg-rose-600',
-  'bg-amber-600',
-  'bg-emerald-600',
-  'bg-indigo-600',
-  'bg-slate-600',
-] as const
-
-/**
- * The avatar background class for a note's author — a stable hash of
- * the key (account id when known) so the same member is the same color
- * on every device and every reload.
- */
-export function noteAvatarClass(key: string): string {
-  let hash = 0
-  for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) | 0
-  return NOTE_AVATAR_CLASSES[Math.abs(hash) % NOTE_AVATAR_CLASSES.length] ?? 'bg-slate-600'
 }
 
 /**

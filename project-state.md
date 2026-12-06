@@ -6,7 +6,7 @@ itinerary and live location). Source of truth for requirements:
 substitute. This file is updated at the end of every milestone and read
 before starting the next one.
 
-Last updated: **2026-12-06 — v2-14-12 delivered (`pasyal-v2-14-12.zip`): the owner's single ask — restyle the Members tab's Notes card to match the two reference screenshots he uploaded. The compose area is now one field-well card (textarea over its own action row: a "Pin as important" star pill — amber when active, a "Ctrl + Enter" hint with the shortcut REALLY wired (Ctrl/⌘+Enter submits), and the emerald "Add note"); the sections carry the reference headers ("Important ★" + "Other notes", each with a count badge); and every note is its own card — important ones amber-tinted with the filled star top-right, each with the reference footer (per-author colored avatar initials · "You"/name/"Former member" · the new relative stamps ("Just now"/"Xm ago"/"Xh ago", medium date past a day) · edited marker) and Copy / Edit / Delete actions — Copy is NEW (clipboard write + a "Copied!" flash), the star/edit/delete contracts are untouched. Three pure helpers landed in `app/lib/notes.ts` (`initialsOf`, `noteAvatarClass` — the stable per-author avatar tint, `formatNoteWhen`), all unit-tested (+11 cases; vitest 263 passed/52 skipped); the e2e notes spec follows the new surface (the "You" footer, Ctrl+Enter-driven create and validation, clipboard-verified Copy: 70 passed + 10 env-gated); lint 0 · typecheck 0 · build green · budget 173.0/300 KB (±0.0); `scripts/visual-v21412.mjs` light+dark 390×844 shots + geometry (note cards 308 px inside the 390 track) with VLM sign-off in both schemes. One page + one component + one lib changed — nothing else.**473 px wide on the rebuilt v2-14-10 tree (a sideways scroll on a 390-px phone all along — the record buttons were half off-screen, which is why they looked bad)**. The v2-14-9 `grid-cols-1` (minmax(0,1fr)) lesson is now applied to this page (root + the filter sheet's single-column grids); with the constrained track the middle column grew from 97–108 px truncated to 177–187 px full ("Train to Kyoto" no longer ellipsizes), the meta wraps cleanly at a space for the longest payer names (the documented v2-13 degradation), and an objective probe reports scrollW == innerW == 390, zero off-screen elements, chips 112–124 × 28 px. **Gates**: lint 0 · typecheck 0 · vitest 252 passed/52 skipped (no logic touched) · build green · budget 173.0/300 KB gz (+0.0) · mocked Playwright 70 passed + 10 env-gated (full suite re-run after the row restructure). Production visual pass (scripts/visual-v21411.mjs, port 4174, light + dark): the list and the detail header VLM-reviewed clean — titles fully readable, chips quiet and legible in both schemes, the three detail pills identical height/border/padding; scripts/probe-v21411.mjs pins the geometry (scrollW, overflow count, chip/title boxes, ancestor chain). Diff vs the v2-14-10 zip = app/pages/trips/[id]/expenses/index.vue + app/pages/trips/[id]/expenses/[expenseId]/index.vue + tests/e2e/pages.spec.ts (1 assertion) + scripts/visual-v21411.mjs (new) + scripts/probe-v21411.mjs (new) + this doc; tree verified against the extracted v2-14-10 zip before the work. No migration — no owner action beyond the still-open `supabase db push` from v2-14-1.**
+Last updated: **2026-12-06 — v2-14-14 delivered (`pasyal-v2-14-14.zip`): the owner's six phone-screen asks on the Members tab's Notes card, from real usage. (1) The compose "Ctrl + Enter" hint is hidden below sm — a phone has no keyboard to hint at (the shortcut still works wherever a keyboard does; the hint stays for sm+); (2) the footer carries the note CREATOR's name instead of "Former member" — the root cause fixed at the source: the v2-14-10 insert never recorded created_by (the column has no default and the client never sent it), so every real note's profiles embed came back empty; the client insert now sends the author AND the new migration 20261206140000 stamps it from the JWT (a BEFORE INSERT trigger — the itinerary's updated_by pattern — so authorship can neither be omitted nor spoofed); (3) below sm, Edit/Delete fold behind an ellipses (⋯) popover — a hand-rolled anchored menu (transparent backdrop z-[60] above app chrome for click-out, Esc, role=menu, Delete in destructive red; Copy stays inline as the reference mock shows), while the sm+ layout keeps the plain text buttons; (4) the footer is ONE line — avatar · Name · time · Copy · ⋯ (flex-wrap removed, min-w-0 + flex-1 on the meta); (5) Name and time truncate with an ellipsis when the row runs out of room; (6) the avatar speaks the app's ONE accent — the emerald primary tint (bg-primary/15 + text-primary through the token, both schemes) for a known author and the quiet muted-gray chip for the departed fallback — replacing the v2-14-12 eight-color per-author hash (`noteAvatarClass` removed with its 4 unit tests; vitest 259 passed / 52 skipped). RLS: +8 pgTAP assertions for the trigger (stamps the author, overwrites a spoofed created_by, no-JWT service path stays NULL) — 223/223 in the sandbox harness, which also exposed three STALE grant-count assertions predating this round (13→14, 12→13, 13→14 — trip_notes has been the 14th public table since v2-14-10) and they are corrected. E2E: a new phone-viewport (390×844) spec — hint hidden, one-line footers, truncation, popover edit AND delete, and the create POST carries created_by — 71 passed + 10 env-gated; lint 0 · typecheck 0 · build green · budget 173.0/300 KB (±0.0); `scripts/visual-v21414.mjs` light+dark phone shots + objective checks (hint display:none, every footer 20 px tall, truncating flags, computed avatar colors — emerald tint vs muted gray) with VLM sign-off in both schemes. One component + one page + one composable + one lib + one migration + tests changed — nothing else. Owner action: `supabase db push` (carries the new trigger migration); notes written BEFORE this fix keep the "Former member" fallback — their author was never recorded and cannot be recovered, but every note written from this build on carries its creator.**2026-12-06 — v2-14-12 delivered (`pasyal-v2-14-12.zip`): the owner's single ask — restyle the Members tab's Notes card to match the two reference screenshots he uploaded. The compose area is now one field-well card (textarea over its own action row: a "Pin as important" star pill — amber when active, a "Ctrl + Enter" hint with the shortcut REALLY wired (Ctrl/⌘+Enter submits), and the emerald "Add note"); the sections carry the reference headers ("Important ★" + "Other notes", each with a count badge); and every note is its own card — important ones amber-tinted with the filled star top-right, each with the reference footer (per-author colored avatar initials · "You"/name/"Former member" · the new relative stamps ("Just now"/"Xm ago"/"Xh ago", medium date past a day) · edited marker) and Copy / Edit / Delete actions — Copy is NEW (clipboard write + a "Copied!" flash), the star/edit/delete contracts are untouched. Three pure helpers landed in `app/lib/notes.ts` (`initialsOf`, `noteAvatarClass` — the stable per-author avatar tint, `formatNoteWhen`), all unit-tested (+11 cases; vitest 263 passed/52 skipped); the e2e notes spec follows the new surface (the "You" footer, Ctrl+Enter-driven create and validation, clipboard-verified Copy: 70 passed + 10 env-gated); lint 0 · typecheck 0 · build green · budget 173.0/300 KB (±0.0); `scripts/visual-v21412.mjs` light+dark 390×844 shots + geometry (note cards 308 px inside the 390 track) with VLM sign-off in both schemes. One page + one component + one lib changed — nothing else.**473 px wide on the rebuilt v2-14-10 tree (a sideways scroll on a 390-px phone all along — the record buttons were half off-screen, which is why they looked bad)**. The v2-14-9 `grid-cols-1` (minmax(0,1fr)) lesson is now applied to this page (root + the filter sheet's single-column grids); with the constrained track the middle column grew from 97–108 px truncated to 177–187 px full ("Train to Kyoto" no longer ellipsizes), the meta wraps cleanly at a space for the longest payer names (the documented v2-13 degradation), and an objective probe reports scrollW == innerW == 390, zero off-screen elements, chips 112–124 × 28 px. **Gates**: lint 0 · typecheck 0 · vitest 252 passed/52 skipped (no logic touched) · build green · budget 173.0/300 KB gz (+0.0) · mocked Playwright 70 passed + 10 env-gated (full suite re-run after the row restructure). Production visual pass (scripts/visual-v21411.mjs, port 4174, light + dark): the list and the detail header VLM-reviewed clean — titles fully readable, chips quiet and legible in both schemes, the three detail pills identical height/border/padding; scripts/probe-v21411.mjs pins the geometry (scrollW, overflow count, chip/title boxes, ancestor chain). Diff vs the v2-14-10 zip = app/pages/trips/[id]/expenses/index.vue + app/pages/trips/[id]/expenses/[expenseId]/index.vue + tests/e2e/pages.spec.ts (1 assertion) + scripts/visual-v21411.mjs (new) + scripts/probe-v21411.mjs (new) + this doc; tree verified against the extracted v2-14-10 zip before the work. No migration — no owner action beyond the still-open `supabase db push` from v2-14-1.**
 ---
 
 ## Milestones (SPEC §14.2)
@@ -57,7 +57,118 @@ Last updated: **2026-12-06 — v2-14-12 delivered (`pasyal-v2-14-12.zip`): the o
 
 ---
 
-## Current state — v2-14-12 (Members tab: the Notes card's reference-design restyle, 2026-12-06)
+## Current state — v2-14-14 (Members tab: the Notes card's phone-screen pass — creator names, one-line footers, the ellipses popover, the app's accent, 2026-12-06)
+
+The owner's brief (on top of the delivered v2-14-12 baseline), from real
+usage on the phone: "Base on pasyal-v2-14-12, I want to improve some
+UI/UX and functionality, base on my actual usage. Member Page: Mobile
+Screen: 1. Hide the text 'Ctrl + Enter'. 2. Use the name of the Note
+Creator Instead of 'Former Member'. 3. Use Ellipses icon for Edit and
+Delete, and make it Popover menu for Edit and Delete. 4. Make the Name,
+Time, Copy, Ellipses in one line row only. 5. Truncate the Name and Time
+if needed. 6. make the color accent same with the app for consistency.
+remember to focus only on what task i gave you. update the project state
+after. name the latest zip file with pasyal-v2-14-14.zip" — with the
+two phone screenshots: the current v2-14-12 state (the "Ctrl + Enter"
+hint visible, "Former member" footers, Copy/Edit/Delete stacked) and
+the target design (no hint, one-line footers with a truncated
+"Dec 6, …" time, Copy inline + an ellipses overflow button, the
+signed-in author's avatar in the app's mint/emerald tint and the
+departed one gray).
+
+**The six asks** (one component + one page + one composable + one lib +
+one migration — nothing else):
+
+- **`app/components/member/TripNoteRow.vue`** — the footer becomes ONE
+  line that never wraps: `avatar · Name · time` on the left (`min-w-0
+  flex-1`, the meta `truncate`s with an ellipsis when the row runs out
+  of room — a long author or a medium date past a day both collapse
+  cleanly), Copy kept inline (the reference mock keeps its icon + label),
+  and below sm an **ellipses button** (a plain `size-7` round ghost —
+  no Button size-variant padding to fight, same pill/focus language)
+  opening a **popover menu** with "Edit note" (pencil) and "Delete
+  note" (trash, destructive red): a transparent backdrop at `z-[60]`
+  (ABOVE the app chrome's z-40 tab bar / z-50 header, so a tap on
+  chrome closes the menu instead of acting) catches outside clicks,
+  Esc closes through the wrapper's keydown, both items hand the same
+  `startEdit`/`requestDelete` contracts to the parent, and the menu
+  closes when picked. At sm+ the plain text Edit/Delete buttons stay
+  (`hidden sm:inline-flex` — twMerge keeps `hidden` winning over the
+  base `inline-flex`). Archived trips hide the ellipses with them
+  (BR-03; Copy stays). The **avatar accent is the app's ONE accent
+  now**: `bg-primary/15 text-primary` (the emerald token, correct in
+  both schemes — computed colors verified) for a known author, the
+  muted chip for the departed fallback — the v2-14-12 eight-color
+  per-author hash is gone (see `app/lib/notes.ts` below).
+- **`app/pages/trips/[id]/index.vue`** — the compose card's "Ctrl +
+  Enter" hint is `hidden … sm:inline`: a phone has no keyboard, so the
+  hint was noise there; sm+ keeps it (and the shortcut itself still
+  works everywhere — it was real since v2-14-12).
+- **`app/composables/useTripNotes.ts`** — `addNote` now sends
+  `created_by` with the signed-in member's id (belt and braces: the
+  trigger below is the authority, but the request is honest on its
+  own and the footer is correct even before the migration is applied).
+- **`supabase/migrations/20261206140000_v21414_trip_notes_created_by.sql`
+  (NEW)** — `trip_notes_set_created_by()`: a BEFORE INSERT trigger
+  stamping `created_by := auth.uid()` (guarded like the itinerary's
+  updated_by — no JWT → untouched for the service path). This is the
+  REAL fix for "Former member": nothing ever recorded the author, so
+  every real note's profiles embed came back empty and the footer fell
+  back. Idempotent (drop-if-exists + create), explicit comment, applied
+  with `supabase db push` per SPEC §1.5.
+- **`app/lib/notes.ts`** — `noteAvatarClass` and its eight-class
+  palette removed (the avatar speaks the app accent now — a component
+  token, nothing pure to test); `initialsOf` and `formatNoteWhen`
+  unchanged and still unit-tested.
+
+Tests and verification:
+
+- `tests/unit/notes.spec.ts` — the palette describe (4 cases) removed
+  with the helper; the initials/when/order/validation coverage stands.
+  Vitest **259 passed** / 52 skipped (263 before; −4 removed tests).
+- `supabase/tests/rls.sql` — +8 pgTAP assertions (plan 215 → 223) on a
+  fresh trip: an insert with NO author is stamped from the JWT; a
+  spoofed `created_by` is OVERWRITTEN (authorship can't be forged); a
+  no-JWT insert keeps NULL (service path). The same run exposed three
+  STALE grant-count assertions that predate this round (trip_notes
+  has been the 14th public table since v2-14-10, but nobody re-ran
+  the suite): SELECT 13→14, INSERT/DELETE/UPDATE 12→13, service_role
+  13→14 — corrected. Sandbox embedded-Postgres harness:
+  **223/223 passed** (`scripts/pg-verify/run.mjs`, sandbox-only).
+- `tests/e2e/pages.spec.ts` — NEW phone-viewport describe
+  (`test.use({ viewport: 390×844 })`): the hint is hidden, the desktop
+  Edit/Delete buttons are hidden, the meta line never wraps (footer
+  heights ≤ 24 px) and a long author truncates (`scrollWidth >
+  clientWidth`), the ellipses popover opens with both menuitems, edit
+  AND delete ride it end-to-end, and a note created on the phone
+  POSTs WITH `created_by` — the root cause stays closed. Mocked
+  Playwright: **71 passed** + 10 env-gated (70 before).
+- Full gates on the final tree: lint 0 · typecheck 0 (vue-tsc) ·
+  build green · bundle **173.0/300 KB** (±0.0) · vitest 259/52.
+- `scripts/visual-v21414.mjs` (new, port 4175) — light + dark 390 × 844
+  phone shots seeded from the owner's trip (Ana's pinned Test note,
+  Maria S.'s powerbank note, a long-named author, a LEGACY departed row
+  — the pre-fix shape every note used to have — and Ana's second Test
+  note) + objective checks in-page: the hint's computed `display:none`,
+  every footer 20 px tall (one line), truncating flags where expected,
+  computed avatar colors (light: primary @ 15% + emerald-700 text,
+  dark: emerald-500 @ 15% + emerald-500 text; the departed row muted
+  gray in both), the ellipses visible + the desktop buttons hidden, and
+  the popover opens and backdrop-closes. VLM review of the shots in
+  both schemes: one-line footers with emerald-tinted avatars and the
+  gray departed chip, amber Important cards kept, the long name
+  ellipsized, the popover styled and right-aligned with red Delete —
+  sign-off in light, dark and the popover capture.
+
+Deliverable: `download/pasyal-v2-14-14.zip`.
+
+Migration: YES — `20261206140000_v21414_trip_notes_created_by.sql`.
+Owner action: run `supabase db push` (or paste the file into the SQL
+editor — it is re-run-safe). Notes written BEFORE this fix keep the
+"Former member" label — their author was never recorded and cannot be
+recovered; every note written from this build on carries its creator.
+
+## Previous state — v2-14-12 (Members tab: the Notes card's reference-design restyle, 2026-12-06)
 
 The owner's brief (on top of the delivered v2-14-11 baseline), from real
 usage: "Base on pasyal-v2-14-11, I want to improve some UI/UX and
