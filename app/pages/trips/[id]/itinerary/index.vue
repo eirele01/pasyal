@@ -49,6 +49,19 @@
  *   4. "Open booking" and "Open in Maps" sit side by side in ONE row.
  *   5. The add-item dialog has no Day select — the day is the card you
  *      opened it from (the edit dialog keeps the item's day, also fixed).
+ *
+ * v2-14-9 (owner report): the two link pills STILL wrapped on real
+ * phones — squeezed between the number circle and the two action-button
+ * columns, the content column can measure under the pills' combined
+ * width (text zoom / narrow devices), and the v2-14-5 flex-wrap then
+ * stacked them. The item card is a two-band layout now: the facts row
+ * (number · title/time/place/description · action buttons) is followed
+ * by a FULL-CARD-WIDTH footer band holding the pills and the "edited
+ * by" line (both indented to the content column, pl-10), so the two
+ * pills share one line by construction — nowrap, with the labels'
+ * truncation as an ultra-narrow last resort. The owner-approved fact
+ * ORDER (D45) is unchanged: Title, Time, Location, Description, Open
+ * booking, Open in Maps, Edited by.
  */
 import { buildGeoLinks, categoryIconPaths, categoryLabel, dayLabel, formatDateShort, formatTimeRange } from '~/lib/itinerary'
 import { TOUR_EVENT } from '~/lib/tour'
@@ -410,9 +423,14 @@ useRealtimeTables(
           <li
             v-for="item in dayItems(day.id)"
             :key="item.id"
-            class="flex gap-3 px-4 py-3"
+            class="px-4 py-3"
             :data-item-title="item.title"
           >
+            <!-- v2-14-9: two-band item card — this first band is the facts
+                 row (number circle · content column · action buttons);
+                 the link pills and "edited by" moved to a full-width footer
+                 band below so the pills can never wrap. -->
+            <div class="flex gap-3">
             <span
               class="bg-primary/10 text-primary ring-primary/15 shadow-[inset_0_1px_0_0_var(--glass-highlight)] mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-bold ring-1"
               aria-hidden="true"
@@ -499,47 +517,6 @@ useRealtimeTables(
               >
                 {{ item.description }}
               </p>
-              <!-- 5 + 6 · Open booking / Open in Maps — v2-14-5 (owner
-                   request): the two pills sit in ONE row (they used to stack
-                   as two lines). The content column is narrow on phones
-                   (the number circle and the action buttons flank it), and
-                   label + icon pills measure past it — so the pills are
-                   text-only compact chips, exactly like the expenses page's
-                   text-only "Record payment" row action; the line icons
-                   live in the facts and the category glyph instead.
-                   flex-wrap keeps narrower screens graceful. Resting glass
-                   (no backdrop-filter): see the v2-13-3 header note. -->
-              <div
-                v-if="item.external_url || mapsLink(item)"
-                class="mt-1.5 flex w-fit max-w-full flex-wrap items-center gap-1.5"
-              >
-                <a
-                  v-if="item.external_url"
-                  :href="item.external_url"
-                  target="_blank"
-                  rel="noopener"
-                  class="text-primary border-primary/30 bg-primary/10 hover:bg-primary/15 shadow-[inset_0_1px_0_0_var(--glass-highlight)] flex w-fit max-w-full min-w-0 items-center rounded-full border px-2 py-1 text-[11px] font-medium"
-                >
-                  <span class="truncate">Open booking</span>
-                </a>
-                <a
-                  v-if="mapsLink(item)"
-                  :href="mapsLink(item)"
-                  target="_blank"
-                  rel="noopener"
-                  class="text-primary border-primary/30 bg-primary/10 hover:bg-primary/15 shadow-[inset_0_1px_0_0_var(--glass-highlight)] flex w-fit max-w-full min-w-0 items-center rounded-full border px-2 py-1 text-[11px] font-medium"
-                >
-                  <span class="truncate">Open in Maps</span>
-                </a>
-              </div>
-              <!-- 7 · Edited by (FR-ITN-06) -->
-              <p
-                v-if="item.updated_by_name"
-                class="text-muted-foreground/80 mt-2 break-words text-[11px] line-clamp-3"
-                title="FR-ITN-06"
-              >
-                edited by {{ item.updated_by_name }}
-              </p>
             </div>
             <div v-if="!isArchived" class="flex flex-col gap-1">
               <div class="flex gap-1">
@@ -605,6 +582,48 @@ useRealtimeTables(
                 </Button>
               </div>
             </div>
+            </div>
+            <!-- 5 + 6 · Open booking / Open in Maps — v2-14-5 put the two
+                 pills in one row; v2-14-9 moves that row OUT of the
+                 flanked content column into a full-card-width footer band
+                 (the column measured under the pills' combined width on
+                 real phones, so the v2-14-5 flex-wrap stacked them again).
+                 nowrap + the full width guarantee ONE line; the labels'
+                 own truncation only fires on ultra-narrow screens. The
+                 pills stay text-only compact chips (the line icons live
+                 in the facts and the category glyph). Resting glass (no
+                 backdrop-filter): see the v2-13-3 header note. -->
+            <div
+              v-if="item.external_url || mapsLink(item)"
+              class="mt-1.5 flex flex-nowrap items-center gap-1.5 pl-10"
+            >
+              <a
+                v-if="item.external_url"
+                :href="item.external_url"
+                target="_blank"
+                rel="noopener"
+                class="text-primary border-primary/30 bg-primary/10 hover:bg-primary/15 shadow-[inset_0_1px_0_0_var(--glass-highlight)] flex w-fit max-w-full min-w-0 items-center rounded-full border px-2 py-1 text-[11px] font-medium"
+              >
+                <span class="truncate">Open booking</span>
+              </a>
+              <a
+                v-if="mapsLink(item)"
+                :href="mapsLink(item)"
+                target="_blank"
+                rel="noopener"
+                class="text-primary border-primary/30 bg-primary/10 hover:bg-primary/15 shadow-[inset_0_1px_0_0_var(--glass-highlight)] flex w-fit max-w-full min-w-0 items-center rounded-full border px-2 py-1 text-[11px] font-medium"
+              >
+                <span class="truncate">Open in Maps</span>
+              </a>
+            </div>
+            <!-- 7 · Edited by (FR-ITN-06) — same footer band, same indent. -->
+            <p
+              v-if="item.updated_by_name"
+              class="text-muted-foreground/80 mt-2 break-words pl-10 text-[11px] line-clamp-3"
+              title="FR-ITN-06"
+            >
+              edited by {{ item.updated_by_name }}
+            </p>
           </li>
         </ol>
 

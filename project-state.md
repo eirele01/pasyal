@@ -6,7 +6,7 @@ itinerary and live location). Source of truth for requirements:
 substitute. This file is updated at the end of every milestone and read
 before starting the next one.
 
-Last updated: **2026-12-06 — v2-14-8 delivered (`pasyal-v2-14-8.zip`): the owner's v2-14-8 request — Settings: an app theme APPEARANCE option, System / Light / Dark. **Scope**: the v2-13 color-mode plugin followed the OS only (`prefers-color-scheme` → `.dark` on <html>), with no way for the user to override it. Now the Settings page leads with an Appearance card — a three-pill exclusive row (System / Light / Dark, role=group + aria-pressed, same conventions as the map/itinerary day filters) — and the choice is remembered in localStorage (`pasyal:theme-preference`, same namespace and degrade-to-per-visit pattern as demo mode). **Wiring**: new pure lib (app/lib/theme.ts — the three-word validation, the storage read, and the class decision `resolveThemeDark`: a forced choice pins the class and ignores the OS, "system" delegates to the OS) + composable (useThemePreference — shared useState) + the color-mode plugin rewritten to resolve the two sources: it stays client-only, reads the stored preference before first paint (no flash of the wrong theme), still follows the OS live in "system", and WATCHES the shared state so a Settings change applies instantly app-wide, no reload. The same apply() repaints the two `theme-color` meta tags (browser chrome / PWA title bar follows the page surface — forced Light on a dark-OS device no longer gets a dark chrome over a light page; "system" restores the media-scoped originals #f5f5f5/#0e0e0e). Presentation-only: no data, no new deps, no CSS token changes. **Gates**: lint 0 · typecheck 0 · vitest 240 passed/52 skipped (+8: tests/unit/theme.spec.ts pins the storage validation, the exhaustive class-decision table, and the chrome colors against nuxt.config) · build green · budget 172.9/300 KB gz (+0.3 for lib+composable+plugin) · mocked Playwright 67 passed + 10 env-gated (66+1: the Appearance spec — OS emulated dark, System default follows it, forced Light drops `.dark` and repaints both metas, forced Dark returns, System restores the media-scoped metas, and a reload proves the stored preference wins over the OS before first paint). Production visual pass (scripts/visual-v2148.mjs, port 4180): dark canvas on system+dark OS → light canvas after forcing Light (OS still dark) → dark again on Dark → light on a fresh light-OS context; theme-color metas logged at every step. Diff vs the v2-14-7 zip = app/lib/theme.ts (new) + app/composables/useThemePreference.ts (new) + app/plugins/color-mode.client.ts + app/pages/settings.vue + tests/unit/theme.spec.ts (new) + tests/e2e/pages.spec.ts + scripts/visual-v2148.mjs (new) + this doc; tree restored from download/pasyal-v2-14-7.zip (sandbox recycle) and diff-verified before the work; Playwright chromium reinstalled (cache cleared by the recycle). Owner action still open from v2-14-1: `supabase db push` for the purpose columns.**
+Last updated: **2026-12-06 — v2-14-9 delivered (`pasyal-v2-14-9.zip`): the owner's v2-14-9 brief — Itinerary: the "Open booking" and "Open in Maps" pills STILL stacked on real phones; Balances: the "Members Balance" drill-down modal overlapped the screen sideways. **Root causes, both measured with a production-build probe** (scripts/probe-v219-drill.mjs, 360/320-px viewports): (a) v2-14-5 had put the pills in one row INSIDE the item's content column — flanked by the number circle and the two action-button columns, the column can measure under the pills' combined width (text zoom / narrow devices), where the flex-wrap stacked them again; (b) the drill-down's rows sat in single-column `grid` stacks whose implicit auto track sizes to the rows' MAX-CONTENT — the classic GRID BLOWOUT (grid items carry min-width:auto): 682 px of track inside a 318-px sheet with long titles, the Record buttons off-screen to the right, and the same defect on the page behind (396 px on a 360-px viewport). **Fixes**: (a) the itinerary item card is a TWO-BAND layout — the facts row (number circle · title/time/place/description · action buttons) followed by a full-card-width footer band (pl-10 indent) holding the pills (flex-NOWRAP) and the "edited by" line, so the two pills share one line by construction; the owner-approved D45 fact order (Title → Time → Location → Description → Open booking → Open in Maps → Edited by) is preserved; (b) every single-column grid on the Balances page — the page root, both CardContent stacks, the Net balances list, the drill body + its two who-owes lists + the expense sub-lists + the every-expense/payment lines, and the record dialog's form + "What's it for?" panel + option list + the five field wrappers — now declares `grid-cols-1` (minmax(0,1fr)), so each track is exactly its container and the rows' own min-w-0/truncate/shrink-0 rules do the fitting: names wrap, titles ellipsize, amounts and Record buttons stay fully visible, nothing scrolls sideways (the dialog's long member-name <select> was the last offender found by the visual pass). Markup order untouched; class-only changes on Balances, one structural band move on Itinerary; no data paths, no deps, no CSS token changes. **Gates**: lint 0 · typecheck 0 · vitest 240 passed/52 skipped (unchanged — the fixes are pure template) · build green · budget 172.9/300 KB gz (±0.0) · mocked Playwright 69 passed + 10 env-gated (67+2, both proven against the old code — each fails exactly at its new assertion when the pre-fix files are swapped back: the drill spec at the off-screen-controls check (9 controls off-screen), the pills spec at the same-top-edge check). The drill spec signs in with mockTripDetailLong (long names/titles reproducer) at 360 px; the pills spec runs at 320 px — the worst-case width where the old column (~176 px) fell under the pills' ~188 px. Production visual pass (scripts/visual-v219.mjs, port 4182): pills one row at 360 AND 320 px (bookingRight 168, mapsRight 267), drill and record dialogs with no horizontal scroll and zero off-screen controls, page-level docScrollW == innerW; screenshots pixel-verified. Diff vs the v2-14-8 zip = app/pages/trips/[id]/itinerary/index.vue + app/pages/trips/[id]/balances.vue + tests/e2e/pages.spec.ts (+2 specs + the long-data handler) + scripts/probe-v219-drill.mjs (new) + scripts/visual-v219.mjs (new) + this doc; tree restored from download/pasyal-v2-14-8.zip (sandbox recycle) and diff-verified before the work; the recycled .output was rebuilt before probing (the first probe had hit a stale build); Playwright chromium reinstalled (cache cleared by the recycle). Owner action still open from v2-14-1: `supabase db push` for the purpose columns.**
 ---
 
 ## Milestones (SPEC §14.2)
@@ -57,7 +57,87 @@ Last updated: **2026-12-06 — v2-14-8 delivered (`pasyal-v2-14-8.zip`): the own
 
 ---
 
-## Current state — v2-14-8 (Settings: theme appearance — System / Light / Dark, 2026-12-06)
+## Current state — v2-14-9 (Itinerary: one-row link pills; Balances: no sideways scroll in the drill-down, 2026-12-06)
+
+The owner's brief (on top of the delivered v2-14-8 baseline), from field
+usage: "Base on pasyal-v2-14-8, I want to improve some UI/UX and
+functionality, base on my actual usage. Itinerary Page: 1. In actual
+phone visual , the button 'open booking' and 'open in maps' still not in
+one line row. Balances Page: 1. in 'Members Balance' Modal, the table
+overlap the screen, now i need to scroll to the right to read the other
+info or click the 'record' button, what is the best fix to make all the
+information or table fix on the screen without scrolling left or right.
+for me its not visually appealing and minor hassle to do. remember to
+focus only on what task i gave you. update the project state after.
+name the latest zip file with pasyal-v2-14-9.zip"
+
+Diagnosis first (nothing was guessed — a production-build probe measured
+both defects):
+
+- **Itinerary pills** (`scripts/probe-v219-drill.mjs` measured the
+  layout family): v2-14-5's pills row lived INSIDE the content column,
+  which is flanked by the number circle and the two action-button
+  columns — on real phones (text zoom, ~320-360 px) the column measured
+  under the pills' combined ~188 px, so the v2-14-5 flex-wrap stacked
+  them onto two lines again.
+- **Balances drill-down (the "Members Balance" modal)**: classic CSS
+  GRID BLOWOUT — every single-column `grid` on the page sizes its
+  implicit auto track to the rows' max-content (grid items carry
+  min-width:auto), so long expense titles/amounts pushed the drill
+  body's track to 682 px inside a 318-px sheet: the Record buttons and
+  the right-hand info landed off-screen, reachable only by a horizontal
+  swipe (the sheet's overflow-y-auto computes overflow-x to auto). The
+  page behind carried the same defect (396 px on a 360-px viewport).
+
+What shipped:
+
+- **`app/pages/trips/[id]/itinerary/index.vue`** — the item card is a
+  two-band layout: band 1 = the facts row (number circle ·
+  title/time/place/description · the action buttons, unchanged); band 2
+  = a full-card-width footer (indented `pl-10` to the content column)
+  holding the pills row (`flex flex-nowrap` — one line by construction,
+  the labels' truncate as an ultra-narrow last resort) and the "edited
+  by" line. The owner-approved D45 order (… Description → Open booking
+  → Open in Maps → Edited by) is preserved — the existing order spec
+  still passes untouched.
+- **`app/pages/trips/[id]/balances.vue`** — `grid-cols-1`
+  (= minmax(0,1fr), the canonical grid-blowout guard) on every
+  single-column grid on the page: the page root, both CardContent
+  stacks, the Net balances list, the drill body, both who-owes lists,
+  the per-row expense sub-lists, the every-expense/payment lines, the
+  record dialog's form, the "What's it for?" panel + option list, and
+  its five field wrappers (the long member-name `<select>` was the last
+  offender the visual pass caught). Tracks now equal their containers;
+  the rows' own min-w-0/truncate/shrink-0 rules do the fitting. Markup
+  order untouched, class-only.
+
+Tests (both PROVEN: each new spec fails exactly at its new assertion
+when the pre-fix page files are swapped back — the drill spec at the
+off-screen-controls check, the pills spec at the same-top-edge check):
+
+- `tests/e2e/pages.spec.ts` (+2): `the balance drill-down fits a phone
+  screen with no sideways scroll (v2-14-9)` — 360-px viewport, the new
+  `mockTripDetailLong` handler (long names + long titles reproducer,
+  base §6.6 arrays never mutated): page docScrollW == innerW, the sheet
+  has no horizontal scrollbar, every control (Record buttons included)
+  fully on-screen; `the itinerary link pills stay on one row on narrow
+  phones (v2-14-9)` — 320-px worst-case viewport: both pills share one
+  top edge and stay inside the screen, and the D45 card order survives.
+- `scripts/probe-v219-drill.mjs` + `scripts/visual-v219.mjs` (new):
+  the diagnostic probe and the production visual pass (port 4182) —
+  pills one row at 360 AND 320 px; drill + record dialogs clean
+  (dialogScrollW == clientW, zero off-screen controls, page fits);
+  screenshots pixel-verified.
+
+Gates: lint 0 · typecheck 0 · vitest 240 passed / 52 skipped
+(unchanged) · build green · budget 172.9/300 KB gz (±0.0) · mocked
+Playwright 69 passed + 10 env-gated (67+2).
+
+Deliverable: `download/pasyal-v2-14-9.zip`.
+
+---
+
+## Previous state — v2-14-8 (Settings: theme appearance — System / Light / Dark, 2026-12-06)
 
 The owner's brief (on top of the delivered v2-14-7 baseline), from field
 usage: "Base on pasyal-v2-14-7, I want to improve some UI/UX and

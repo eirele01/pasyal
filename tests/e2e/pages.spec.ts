@@ -452,6 +452,59 @@ async function mockTripDetailFull(route: Route) {
   await mockTripDetail(route)
 }
 
+// ── v2-14-9: long-field variant of the full dataset ────────────────────
+// The balances grid-blowout reproducer: a long display name or expense
+// title pushes an implicit auto grid track past the phone screen (grid
+// items carry min-width:auto), so the drill-down modal's rows and Record
+// buttons landed off-screen to the right. Two members get long names and
+// the two big expenses get long titles; everything else is the §6.6
+// dataset verbatim, and the base arrays are never mutated.
+const LONG_NAME_ANA = 'Maximilianus Dela Cruz Vásquez'
+const LONG_NAME_BEN = 'Constantinopolitanopolitanus Reyes'
+const LONG_TITLE_HOTEL = 'Round-trip airport transfer van rental with tolls and gratuity'
+const LONG_TITLE_TRAIN = 'Shinkansen reserved seats and the luggage forwarding service upgrade'
+
+async function mockTripDetailLong(route: Route) {
+  const url = route.request().url()
+  if (url.includes('/rest/v1/trip_members')) {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(
+        mockMembers.map((m: { id: string; display_name: string; [k: string]: unknown }) => ({
+          ...m,
+          display_name:
+            m.id === M.ana ? LONG_NAME_ANA : m.id === M.ben ? LONG_NAME_BEN : m.display_name,
+        })),
+      ),
+    })
+    return
+  }
+  if (url.includes('/rpc/member_balances')) {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(
+        mockBalances.map((b: { member_id: string; display_name: string; [k: string]: unknown }) => ({
+          ...b,
+          display_name:
+            b.member_id === M.ana ? LONG_NAME_ANA : b.member_id === M.ben ? LONG_NAME_BEN : b.display_name,
+        })),
+      ),
+    })
+    return
+  }
+  if (url.includes('/rest/v1/expenses')) {
+    const rows = (mockExpensesFull as unknown as Record<string, unknown>[]).map((e) => ({
+      ...e,
+      title: e.id === E11 ? LONG_TITLE_HOTEL : e.id === E13 ? LONG_TITLE_TRAIN : e.title,
+    }))
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) })
+    return
+  }
+  await mockTripDetailFull(route)
+}
+
 /** Signs in and installs the full trip-detail mocks (M2 screens). */
 async function signInWithTrip(
   page: import('@playwright/test').Page,
@@ -650,6 +703,65 @@ test('the balances tab shows who owes whom, not just nets (v2-14-1)', async ({ p
   const owedByDan = page.locator('li', { hasText: 'Dan' }).filter({ hasText: '₱1,500.00' })
   await expect(owedByDan).toContainText('Shinjuku dinner')
   await expect(owedByDan.getByRole('listitem').filter({ hasText: 'Shinjuku dinner' })).toContainText('₱1,500.00')
+})
+
+test('the balance drill-down fits a phone screen with no sideways scroll (v2-14-9)', async ({
+  page,
+}) => {
+  // The owner's report: the "Members Balance" modal table overlapped the
+  // screen — everything right of the fold (the other info, the Record
+  // buttons) needed a swipe to the right. Root cause: the modal's (and
+  // the page's) single-column grids sized their implicit auto track to
+  // the rows' MAX-CONTENT — the classic grid blowout (grid items carry
+  // min-width:auto), measured at 682 px of track inside a 318 px sheet
+  // with long titles, and 396 px on the page behind. v2-14-9 declares
+  // grid-cols-1 (minmax(0,1fr)) on every single-column grid on the
+  // page, so each track is exactly its container and the rows' own
+  // min-w-0/truncate/shrink-0 rules do the fitting. This spec reproduces
+  // the blowout with deliberately long names and titles at phone width.
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  await page.setViewportSize({ width: 360, height: 740 })
+  await signInWithTrip(page, `/trips/${TRIP_ID}/balances`, mockTripDetailLong)
+
+  // The page itself fits the 360 px screen (the old page-level grid
+  // pushed it 36 px wider).
+  const pageFit = await page.evaluate(() => ({
+    docScrollW: document.documentElement.scrollWidth,
+    innerW: window.innerWidth,
+  }))
+  expect(pageFit.docScrollW).toBe(pageFit.innerW)
+
+  // Open the first member's drill-down — the owner's "Members Balance"
+  // modal, with the long names and long expense titles inside.
+  await page.getByRole('button', { name: /Maximilianus/ }).first().click()
+  const drill = page.getByRole('dialog')
+  await expect(drill).toBeVisible()
+  await expect(drill.getByRole('button', { name: 'Record', exact: true }).first()).toBeVisible()
+  await expect(drill.getByText('Round-trip airport transfer van rental with tolls').first()).toBeVisible()
+
+  const fit = await page.evaluate(() => {
+    const innerW = window.innerWidth
+    const dialog = document.querySelector('[role="dialog"]')
+    if (!dialog) return { innerW, docScrollW: 0, dialogScrollW: 0, dialogClientW: 0, offscreen: ['no dialog'] }
+    const offscreen = Array.from(dialog.querySelectorAll('button, a, input, select'))
+      .filter((el) => el.getBoundingClientRect().right > innerW + 1)
+      .map((el) => (el.textContent || '').trim().slice(0, 24))
+    return {
+      innerW,
+      docScrollW: document.documentElement.scrollWidth,
+      dialogScrollW: dialog.scrollWidth,
+      dialogClientW: dialog.clientWidth,
+      offscreen,
+    }
+  })
+  // The sheet carries no horizontal scrollbar...
+  expect(fit.dialogScrollW).toBe(fit.dialogClientW)
+  // ...every control inside it (the Record buttons included) is fully
+  // on-screen...
+  expect(fit.offscreen).toEqual([])
+  // ...and the page behind never grew a sideways scroll either.
+  expect(fit.docScrollW).toBe(fit.innerW)
 })
 
 test('recording a payment can name the expense and add a note (v2-14-1)', async ({ page }) => {
@@ -1265,6 +1377,47 @@ test('the itinerary shows days, ordered items, edited-by and maps links (UI-10, 
   await expect(page.getByRole('heading', { name: 'Day 2' })).toBeVisible()
   await page.getByRole('button', { name: 'All' }).click()
   await expect(page.getByRole('heading', { name: 'Day 1' })).toBeVisible()
+})
+
+test('the itinerary link pills stay on one row on narrow phones (v2-14-9)', async ({ page }) => {
+  // The owner's report: on an actual phone "Open booking" and "Open in
+  // Maps" STILL stacked onto two lines. v2-14-5 had put the pills in one
+  // row INSIDE the content column — but the column is flanked by the
+  // number circle and the two action-button columns and can measure
+  // under the pills' combined width (text zoom, narrow devices), where
+  // the flex-wrap stacked them. v2-14-9 moves the pills into a
+  // full-card-width footer band (nowrap), so one line is guaranteed by
+  // construction. 320 px is the worst-case phone width: the old layout's
+  // content column measured ~176 px there, under the pills' ~188 px —
+  // the exact wrap the owner saw; the pills must share one top edge and
+  // stay inside the viewport.
+  await page.setViewportSize({ width: 320, height: 740 })
+  await signInWithItinerary(page, `/trips/${TRIP_ID}/itinerary`)
+
+  // The Tour A card carries both pills (booking link + coordinates).
+  const card = page.locator('[data-item-title="Island hopping Tour A"]')
+  const booking = card.getByRole('link', { name: 'Open booking' })
+  const maps = card.getByRole('link', { name: 'Open in Maps' })
+  await expect(booking).toBeVisible()
+  await expect(maps).toBeVisible()
+
+  const bb = await booking.boundingBox()
+  const mb = await maps.boundingBox()
+  expect(bb).toBeTruthy()
+  expect(mb).toBeTruthy()
+  // ONE row — same top edge (they stacked before v2-14-9) ...
+  expect(Math.abs(bb!.y - mb!.y)).toBeLessThan(2)
+  // ... and both pills fully inside the 320 px screen.
+  expect(bb!.x + bb!.width).toBeLessThanOrEqual(320)
+  expect(mb!.x + mb!.width).toBeLessThanOrEqual(320)
+
+  // The owner-approved fact order (D45) survives the two-band layout:
+  // ... description, then the pills, then "edited by".
+  const text = await card.innerText()
+  expect(text.indexOf('Bacuit Bay')).toBeGreaterThan(-1)
+  expect(text.indexOf('Open booking')).toBeGreaterThan(text.indexOf('Bacuit Bay'))
+  expect(text.indexOf('Open in Maps')).toBeGreaterThan(text.indexOf('Open booking'))
+  expect(text.indexOf('edited by Ben Editor')).toBeGreaterThan(text.indexOf('Open in Maps'))
 })
 
 test('the map shows numbered markers, a day filter and attribution (UI-12, FR-ITN-08, FR-MAP-01/04)', async ({

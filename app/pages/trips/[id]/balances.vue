@@ -83,6 +83,21 @@
  * (FR-SET-03's advance-payment path is now an owner-directed spec
  * deviation; existing stray general payments can still be deleted via
  * the Payments history's delete action). The engine is untouched.
+ *
+ * v2-14-9 (owner-reported layout bug): the member drill-down modal
+ * ("X's balance") needed a HORIZONTAL swipe on phones — the who-owes
+ * rows and the expense lines sat in single-column `grid` stacks whose
+ * implicit auto track sizes to the rows' MAX-CONTENT (the classic grid
+ * blowout — grid items carry min-width:auto), so a long expense title
+ * or a wide amount pushed the track to ~2× the sheet (measured: 682 px
+ * in a 318 px sheet) and the Record buttons landed off-screen to the
+ * right. Same defect, smaller, on the page behind (396 px on a 360 px
+ * viewport). Every single-column grid on this page now declares
+ * `grid-cols-1` (minmax(0,1fr)) so each track is exactly its container
+ * and the rows' own min-w-0/truncate/shrink-0 rules do the fitting —
+ * names wrap, titles ellipsize, amounts and Record buttons stay fully
+ * visible, nothing scrolls sideways. Markup order is untouched; only
+ * track sizing changes.
  */
 import { minorToInputValue } from '~/lib/expenses'
 import { formatMoneyMinor, initialOf } from '~/lib/trips'
@@ -813,7 +828,10 @@ const drillNetCheck = computed(() => {
 </script>
 
 <template>
-  <div class="grid gap-4">
+  <div class="grid grid-cols-1 gap-4">
+    <!-- v2-14-9: grid-cols-1 (minmax(0,1fr)) — the page-root grid's implicit
+         auto track sized to its widest row's max-content (grid blowout),
+         which pushed the whole page 36 px past a phone screen. -->
     <p v-if="actionError" class="text-destructive text-sm" role="alert">{{ actionError }}</p>
     <p v-if="actionNotice" class="text-primary text-sm" role="status">{{ actionNotice }}</p>
 
@@ -866,8 +884,9 @@ const drillNetCheck = computed(() => {
             two is the number on the right. Tap a member for who owes whom.
           </CardDescription>
         </CardHeader>
-        <CardContent class="grid gap-2">
-          <ul class="grid gap-2">
+        <!-- v2-14-9: grid-cols-1 — grid-blowout guard (see the header note). -->
+        <CardContent class="grid grid-cols-1 gap-2">
+          <ul class="grid grid-cols-1 gap-2">
             <li v-for="balance in balances" :key="balance.member_id">
               <button
                 type="button"
@@ -927,7 +946,8 @@ const drillNetCheck = computed(() => {
           </div>
           <Button v-if="!isArchived" size="sm" @click="openRecord()">Record a payment</Button>
         </CardHeader>
-        <CardContent class="grid gap-2">
+        <!-- v2-14-9: grid-cols-1 — grid-blowout guard (see the header note). -->
+        <CardContent class="grid grid-cols-1 gap-2">
           <template v-if="settlements.length">
             <div
               v-for="s in settlements"
@@ -986,9 +1006,9 @@ const drillNetCheck = computed(() => {
             the recipient can confirm it afterwards.
           </DialogDescription>
         </DialogHeader>
-        <form class="grid gap-4" @submit.prevent="recordSettlement">
+        <form class="grid grid-cols-1 gap-4" @submit.prevent="recordSettlement">
           <div class="grid grid-cols-2 gap-4">
-            <div class="grid gap-2">
+            <div class="grid grid-cols-1 gap-2">
               <Label for="settlement-from">From</Label>
               <!-- v2-14-3: locked to the signed-in member for everyone but
                    the trip owner, who can record a payment for anyone. -->
@@ -1003,7 +1023,7 @@ const drillNetCheck = computed(() => {
                 </option>
               </select>
             </div>
-            <div class="grid gap-2">
+            <div class="grid grid-cols-1 gap-2">
               <Label for="settlement-to">To</Label>
               <select
                 id="settlement-to"
@@ -1023,7 +1043,7 @@ const drillNetCheck = computed(() => {
           <p v-if="!isOwner" class="text-muted-foreground text-xs">
             You are recording your own payment — the trip owner can record one for anyone.
           </p>
-          <div class="grid gap-2">
+          <div class="grid grid-cols-1 gap-2">
             <Label for="settlement-amount">Amount</Label>
             <Input
               id="settlement-amount"
@@ -1058,7 +1078,7 @@ const drillNetCheck = computed(() => {
               </button>
               <div
                 v-if="recordPickerOpen"
-                class="absolute z-50 mt-1 grid w-full gap-1 rounded-xl border border-border bg-popover p-2 shadow-lg"
+                class="absolute z-50 mt-1 grid w-full grid-cols-1 gap-1 rounded-xl border border-border bg-popover p-2 shadow-lg"
                 role="listbox"
                 aria-multiselectable="true"
                 data-testid="expense-multi-panel"
@@ -1083,7 +1103,7 @@ const drillNetCheck = computed(() => {
                     Clear
                   </button>
                 </div>
-                <ul class="grid max-h-56 gap-0.5 overflow-y-auto">
+                <ul class="grid max-h-56 grid-cols-1 gap-0.5 overflow-y-auto">
                   <li v-for="option in recordExpenseOptions" :key="option.value">
                     <button
                       type="button"
@@ -1128,7 +1148,7 @@ const drillNetCheck = computed(() => {
               {{ recordFormError }}
             </p>
           </div>
-          <div class="grid gap-2">
+          <div class="grid grid-cols-1 gap-2">
             <Label for="settlement-note">Note (optional)</Label>
             <Input
               id="settlement-note"
@@ -1182,7 +1202,14 @@ const drillNetCheck = computed(() => {
 
         <p class="text-sm font-semibold" :class="drillStatementClass">{{ drillStatement }}</p>
 
-        <div class="grid max-h-96 gap-4 overflow-y-auto">
+        <!-- v2-14-9: grid-cols-1 on every one of this modal's single-column
+             grids — the drill body's implicit auto track (and the nested
+             lists') sized to the rows' max-content, so long expense titles
+             pushed the sheet's content to ~2× its width and the Record
+             buttons off-screen (measured 682 px in a 318 px sheet). With
+             constrained tracks the rows' own min-w-0/truncate/shrink-0 do
+             the fitting — nothing scrolls sideways. -->
+        <div class="grid max-h-96 grid-cols-1 gap-4 overflow-y-auto">
           <!-- Who the member owes -->
           <div>
             <h3 class="text-destructive text-xs font-semibold uppercase tracking-wide">
@@ -1191,7 +1218,7 @@ const drillNetCheck = computed(() => {
             <p v-if="!drillOwesRows.length" class="text-muted-foreground mt-1 text-sm">
               Nobody — nothing to pay.
             </p>
-            <ul v-else class="mt-1 grid gap-1.5">
+            <ul v-else class="mt-1 grid grid-cols-1 gap-1.5">
               <li
                 v-for="row in drillOwesRows"
                 :key="row.counterpartyId"
@@ -1207,7 +1234,7 @@ const drillNetCheck = computed(() => {
                   <!-- v2-14-2 (owner): one expense per line — the old single
                        joined line overflowed and truncated in the narrow
                        modal, making the breakdown unreadable. -->
-                  <ul v-if="row.expenses.length" class="text-muted-foreground mt-0.5 grid gap-0.5 text-xs">
+                  <ul v-if="row.expenses.length" class="text-muted-foreground mt-0.5 grid grid-cols-1 gap-0.5 text-xs">
                     <li
                       v-for="o in row.expenses"
                       :key="o.expenseId"
@@ -1239,7 +1266,7 @@ const drillNetCheck = computed(() => {
             <p v-if="!drillOwedRows.length" class="text-muted-foreground mt-1 text-sm">
               Nobody owes them anything.
             </p>
-            <ul v-else class="mt-1 grid gap-1.5">
+            <ul v-else class="mt-1 grid grid-cols-1 gap-1.5">
               <li
                 v-for="row in drillOwedRows"
                 :key="row.counterpartyId"
@@ -1251,7 +1278,7 @@ const drillNetCheck = computed(() => {
                     owes
                     <span class="ml-1 font-semibold tabular-nums">{{ money(row.amountMinor) }}</span>
                   </p>
-                  <ul v-if="row.expenses.length" class="text-muted-foreground mt-0.5 grid gap-0.5 text-xs">
+                  <ul v-if="row.expenses.length" class="text-muted-foreground mt-0.5 grid grid-cols-1 gap-0.5 text-xs">
                     <li
                       v-for="o in row.expenses"
                       :key="o.expenseId"
@@ -1280,7 +1307,7 @@ const drillNetCheck = computed(() => {
             <h3 class="text-muted-foreground text-xs font-semibold uppercase tracking-wide">
               Every expense and payment
             </h3>
-            <div class="mt-1 grid gap-1 text-sm">
+            <div class="mt-1 grid grid-cols-1 gap-1 text-sm">
               <p v-if="!drillLines.length" class="text-muted-foreground py-2 text-center">
                 No expenses or payments yet.
               </p>
