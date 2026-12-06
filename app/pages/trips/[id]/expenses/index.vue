@@ -37,6 +37,15 @@
  * expenses it covers, in the list's display order — the per-row view,
  * the drill-down list and the record dialog all derive from the same
  * attribution and can no longer disagree.
+ *
+ * v2-14-11 (owner, aesthetic): the per-row "Record payment" outline
+ * button became a compact soft-tinted chip ("Pay ₱…" — the exact amount
+ * still owed for that expense) riding a trailing line under the amount
+ * column, so the v2-13 three-column row keeps its full width; same
+ * hand-off, same attribution. This also finally applied the v2-14-9
+ * grid-cols-1 lesson to THIS page: the root grid's implicit auto track
+ * had sized to the rows' max-content (473 px measured on the delivered
+ * v2-14-10 page — a sideways scroll on a 390-px phone all along).
  */
 import { EXPENSE_CATEGORIES, categoryLabel, type ExpenseCategory } from '~/lib/expenses'
 import { formatDateShort, formatMoneyMinor, initialOf } from '~/lib/trips'
@@ -367,7 +376,15 @@ function categoryIconPaths(category: string): readonly string[] {
 </script>
 
 <template>
-  <div class="grid gap-4">
+  <div class="grid grid-cols-1 gap-4">
+    <!-- v2-14-11: grid-cols-1 (minmax(0,1fr)) on the page root — the
+         v2-14-9 grid-blowout lesson, applied here only now: the bare
+         single-column grid sized its implicit auto track to the rows'
+         max-content, which measured 473 px on the delivered v2-14-10 page
+         (the 141-px record buttons plus the stat card pushed it past the
+         390-px phone — the page had a sideways scroll all along; with the
+         pay chip it was 430 px). With the constrained track the rows' own
+         min-w-0/truncate/shrink-0 rules do the fitting. -->
     <!-- ── Stat card (v2-13 Expenses pass) ────────────────────────────
          Two purposeful rows instead of one wrapping line: the count
          label + member cluster up top, the trip's headline total + the
@@ -470,8 +487,8 @@ function categoryIconPaths(category: string): readonly string[] {
             Narrow the list by category, member, or date range.
           </DialogDescription>
         </DialogHeader>
-        <div class="grid gap-4">
-          <div class="grid gap-1.5">
+        <div class="grid grid-cols-1 gap-4">
+          <div class="grid grid-cols-1 gap-1.5">
             <Label for="filter-category" class="text-muted-foreground text-xs font-medium uppercase tracking-wide">Category</Label>
             <select
               id="filter-category"
@@ -485,7 +502,7 @@ function categoryIconPaths(category: string): readonly string[] {
               </option>
             </select>
           </div>
-          <div class="grid gap-1.5">
+          <div class="grid grid-cols-1 gap-1.5">
             <Label for="filter-member" class="text-muted-foreground text-xs font-medium uppercase tracking-wide">Member</Label>
             <select
               id="filter-member"
@@ -500,11 +517,11 @@ function categoryIconPaths(category: string): readonly string[] {
             </select>
           </div>
           <div class="grid grid-cols-2 gap-3">
-            <div class="grid gap-1.5">
+            <div class="grid grid-cols-1 gap-1.5">
               <Label for="filter-from" class="text-muted-foreground text-xs font-medium uppercase tracking-wide">From</Label>
               <Input id="filter-from" v-model="filterFrom" aria-label="From date" type="date" />
             </div>
-            <div class="grid gap-1.5">
+            <div class="grid grid-cols-1 gap-1.5">
               <Label for="filter-to" class="text-muted-foreground text-xs font-medium uppercase tracking-wide">To</Label>
               <Input id="filter-to" v-model="filterTo" aria-label="To date" type="date" />
             </div>
@@ -581,10 +598,21 @@ function categoryIconPaths(category: string): readonly string[] {
             </span>
           </div>
         </div>
-        <div v-else class="flex items-center">
+        <!-- v2-14-11 (owner, aesthetic): the row keeps the v2-13 three-column
+             geometry at FULL width again — the old inline "Record payment"
+             pill (141 px measured) and its first v2-14-11 draft (a 124-px
+             inline chip) both stole that much from the title/meta column
+             once the v2-14-9 grid fix below made the page actually fit
+             390 px (the title column was left ~60-100 px, truncating
+             "Train to Kyoto" to "Train to K..."). The pay chip now rides a
+             trailing line right-aligned under the amount column — money
+             with money — so the middle column reads fully and the chip
+             reads as a quiet status-plus-action, not a heavy control
+             repeated on every unpaid row. -->
+        <div v-else>
           <NuxtLink
             :to="`/trips/${tripId}/expenses/${expense.id}`"
-            class="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-3 transition-colors duration-150 active:bg-accent/60"
+            class="flex min-w-0 items-center gap-2.5 px-3 py-3 transition-colors duration-150 active:bg-accent/60"
           >
             <span
               class="border-border/60 bg-primary/10 text-primary flex size-10 shrink-0 items-center justify-center rounded-xl border"
@@ -617,22 +645,35 @@ function categoryIconPaths(category: string): readonly string[] {
             </div>
           </NuxtLink>
           <!-- v2-14-2 (owner): this expense is not yet paid for the signed-in
-               member — a Record payment button right on the row hands off to
-               the balances record dialog prefilled for exactly this expense.
-               Sibling of the row link (a button inside the anchor is invalid
-               nesting), so the tap targets stay separate. -->
+               member — a payment entry on the row hands off to the balances
+               record dialog prefilled for exactly this expense. Sibling of
+               the row link (a button inside the anchor is invalid nesting),
+               so the tap targets stay separate; it sits on its own trailing
+               line (see the comment above) under the amount column. -->
           <div
             v-if="!isArchived && unpaidByExpense.has(expense.id)"
-            class="flex shrink-0 items-center pr-3"
+            class="flex justify-end pr-3 pb-2.5"
           >
-            <Button size="sm" variant="outline" as-child>
-              <NuxtLink
-                :to="`/trips/${tripId}/balances?expense=${expense.id}`"
-                :aria-label="`Record payment for ${expense.title}`"
+            <NuxtLink
+              :to="`/trips/${tripId}/balances?expense=${expense.id}`"
+              class="bg-primary/10 text-primary hover:bg-primary/15 active:bg-primary/20 flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition-all duration-200 ease-ios select-none active:scale-[0.97] outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+              :aria-label="`Record payment for ${expense.title} — pay ${money(unpaidByExpense.get(expense.id) ?? 0)}`"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+                class="size-[12px]"
               >
-                Record payment
-              </NuxtLink>
-            </Button>
+                <rect x="2.5" y="6" width="19" height="12" rx="2.5" />
+                <circle cx="12" cy="12" r="2.5" />
+              </svg>
+              Pay {{ money(unpaidByExpense.get(expense.id) ?? 0) }}
+            </NuxtLink>
           </div>
         </div>
       </template>

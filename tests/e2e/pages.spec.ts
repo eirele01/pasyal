@@ -827,8 +827,9 @@ test('the expense detail offers to pay only that expense (v2-14-1)', async ({ pa
   await signInWithTrip(page, `/trips/${TRIP_ID}/expenses/${E12}`, mockTripDetailFull)
 
   // Ana (the viewer) owes Ben for the dinner he paid — the entry point for
-  // "pay only this specific expense".
-  await page.getByRole('link', { name: 'Pay your share' }).click()
+  // "pay only this specific expense". v2-14-11: a plain Button (was an
+  // as-child anchor — same conversion Edit got in v2-13-3).
+  await page.getByRole('button', { name: 'Pay your share' }).click()
   await expect(page).toHaveURL(new RegExp(`/trips/${TRIP_ID}/balances\\?expense=${E12}$`))
 
   // The record dialog opens prefilled for that expense — v2-14-4: the
@@ -2188,6 +2189,151 @@ test('the Appearance setting forces and remembers the app theme (v2-14-8)', asyn
   expect(await page.evaluate(() => window.localStorage.getItem('pasyal:theme-preference'))).toBe(
     'light',
   )
+})
+
+// ══════════════════════════════════════════════════════════════════════
+// v2-14-10 — the Members tab's Notes card (owner pass)
+// ══════════════════════════════════════════════════════════════════════
+// Stateful trip_notes mocks: POST/PATCH/DELETE mutate an in-memory list
+// the GET returns, so the full CRUD cycle runs against deterministic
+// data (the same pattern the M5 stateful handlers use).
+
+const NOTES_STATE = {
+  notes: [] as Array<Record<string, unknown>>,
+}
+
+function mockNoteRow(
+  id: string,
+  body: string,
+  important: boolean,
+  createdAt: string,
+): Record<string, unknown> {
+  return {
+    id,
+    trip_id: TRIP_ID,
+    body,
+    important,
+    created_by: OWNER_ID,
+    created_at: createdAt,
+    updated_at: createdAt,
+    created_by_profile: { display_name: 'Ana' },
+  }
+}
+
+async function notesRoute(route: Route) {
+  const url = route.request().url()
+
+  if (url.includes('/rest/v1/trip_notes')) {
+    const method = route.request().method()
+
+    if (method === 'POST') {
+      const body = route.request().postDataJSON() as { body: string; important?: boolean }
+      const id = `00000000-0000-4000-8000-0000000000n${NOTES_STATE.notes.length + 1}`
+      const row = mockNoteRow(id, body.body, body.important ?? false, new Date().toISOString())
+      NOTES_STATE.notes.push(row)
+      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify([row]) })
+      return
+    }
+
+    if (method === 'PATCH') {
+      const idFilter = url.match(/[?&]id=eq\.([^&]+)/)
+      const patch = route.request().postDataJSON() as Record<string, unknown>
+      for (const row of NOTES_STATE.notes) {
+        if (row.id === idFilter?.[1]) Object.assign(row, patch, { updated_at: new Date().toISOString() })
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+      return
+    }
+
+    if (method === 'DELETE') {
+      const idFilter = url.match(/[?&]id=eq\.([^&]+)/)
+      NOTES_STATE.notes = NOTES_STATE.notes.filter((n) => n.id !== idFilter?.[1])
+      await route.fulfill({ status: 204, body: '' })
+      return
+    }
+
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(NOTES_STATE.notes),
+    })
+    return
+  }
+
+  await mockTripDetail(route)
+}
+
+test('the Members tab offers a Notes card with create, pin, edit and delete (v2-14-10)', async ({
+  page,
+}) => {
+  NOTES_STATE.notes = [mockNoteRow('00000000-0000-4000-8000-0000000000n0', 'Meet at Terminal 3, 06:15 — allow for traffic.', false, '2026-03-01T08:00:00Z')]
+  await signInWithTrip(page, `/trips/${TRIP_ID}`, notesRoute)
+
+  const card = page.getByTestId('notes-card')
+  await expect(card).toBeVisible()
+  // CardTitle is a styled div, not a heading element — match the text.
+  await expect(card.getByText('Notes', { exact: true })).toBeVisible()
+
+  // The seeded note renders with the v2-14-12 card footer: the owner
+  // authored it, so the meta line reads "You" (avatar initials "A").
+  await expect(card.getByText('Meet at Terminal 3, 06:15 — allow for traffic.')).toBeVisible()
+  await expect(card.getByText('You', { exact: true })).toBeVisible()
+
+  // v2-14-12: Copy puts the note body on the clipboard ("Copied!" flashes).
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await card.getByRole('button', { name: 'Copy' }).click()
+  await expect
+    .poll(async () => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe('Meet at Terminal 3, 06:15 — allow for traffic.')
+
+  // Validation: an empty note is refused client-side, before any POST —
+  // driven through the v2-14-12 Ctrl+Enter shortcut this time.
+  await card.getByLabel('New note').press('Control+Enter')
+  await expect(card.getByText('Write the note first')).toBeVisible()
+
+  // Create an important note through the form (the "Pin as important"
+  // pill is scoped to the create form — the row star buttons carry
+  // the v2-14-10 labels), submitting with the shortcut.
+  await card.getByLabel('New note').fill('Book the van before Friday.')
+  await card.locator('form').getByLabel('Pin as important').check()
+  await card.getByLabel('New note').press('Control+Enter')
+  const importantList = card.getByTestId('important-notes-list')
+  await expect(importantList).toBeVisible()
+  await expect(importantList.getByText('Book the van before Friday.')).toBeVisible()
+  await expect(importantList.getByRole('button', { name: 'Remove from Important' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  // The seeded (regular) note stays below the Important list.
+  await expect(card.getByText('Meet at Terminal 3, 06:15 — allow for traffic.')).toBeVisible()
+
+  // Edit it: the row becomes the editor.
+  await importantList.getByRole('button', { name: 'Edit' }).click()
+  await card.getByLabel('Edit note').fill('Book the 10-seater van before Friday.')
+  await card.getByRole('button', { name: 'Save note' }).click()
+  await expect(importantList.getByText('Book the 10-seater van before Friday.')).toBeVisible()
+  await expect(card.getByText('Book the van before Friday.')).toHaveCount(0)
+
+  // Unpin it: the note leaves the Important list but stays on the card.
+  await importantList.getByRole('button', { name: 'Remove from Important' }).click()
+  await expect(card.getByTestId('important-notes-list')).toHaveCount(0)
+  await expect(card.getByText('Book the 10-seater van before Friday.')).toBeVisible()
+
+  // Pin it back from the regular list — the star button of THAT row
+  // (two regular rows exist at this point, so scope by row text).
+  const createdRow = card.locator('li', { hasText: 'Book the 10-seater van before Friday.' })
+  await createdRow.getByRole('button', { name: 'Mark as important' }).click()
+  await expect(card.getByTestId('important-notes-list')).toBeVisible()
+  await expect(
+    card.getByTestId('important-notes-list').getByText('Book the 10-seater van before Friday.'),
+  ).toBeVisible()
+
+  // Delete it: confirmed in a dialog, then gone from the card.
+  await card.getByTestId('important-notes-list').getByRole('button', { name: 'Delete' }).click()
+  await page.getByRole('button', { name: 'Delete note' }).click()
+  await expect(card.getByText('Book the 10-seater van before Friday.')).toHaveCount(0)
+  // The seeded note is untouched by all of the above.
+  await expect(card.getByText('Meet at Terminal 3, 06:15 — allow for traffic.')).toBeVisible()
 })
 
 // ══════════════════════════════════════════════════════════════════════

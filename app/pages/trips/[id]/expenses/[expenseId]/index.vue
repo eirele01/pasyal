@@ -9,6 +9,13 @@
  * Delete (was as-child + NuxtLink) — same element, same variant, same
  * size — so the two pills can never drift apart in height in any
  * browser (the anchor/button merge was the only asymmetry left).
+ *
+ * v2-14-11 (owner-reported): "Pay your share" gets the same plain-Button
+ * conversion — it was the last remaining as-child + NuxtLink pill in the
+ * header row, and on the owner's real device it rendered a different
+ * height from the Edit/Delete buttons next to it. It is now the same
+ * element, same variant, same size (navigateTo in the handler), so all
+ * three pills are identical by construction.
  */
 import { categoryLabel } from '~/lib/expenses'
 import { formatDate, formatMoneyMinor } from '~/lib/trips'
@@ -172,8 +179,19 @@ const convertedLabel = computed(() => {
         ← Back to expenses
       </NuxtLink>
       <div class="flex flex-wrap items-center gap-2">
-        <Button v-if="canSettleShare" size="sm" variant="outline" as-child>
-          <NuxtLink :to="`/trips/${tripId}/balances?expense=${expenseId}`">Pay your share</NuxtLink>
+        <!-- v2-14-11: the same plain-Button conversion v2-13-3 gave Edit —
+             as-child + NuxtLink renders an anchor that drifted in height
+             from the real buttons beside it on the owner's device. Plain
+             Button + navigateTo: identical element, variant and size as
+             Edit and Delete, so the three pills can never differ in
+             height in any browser. -->
+        <Button
+          v-if="canSettleShare"
+          size="sm"
+          variant="outline"
+          @click="navigateTo(`/trips/${tripId}/balances?expense=${expenseId}`)"
+        >
+          Pay your share
         </Button>
         <!-- v2-13-3: both actions are plain Buttons — identical chrome,
              identical height; navigation happens in the handler. -->

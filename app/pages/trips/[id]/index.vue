@@ -4,8 +4,21 @@
  * trip home (UI-05). Invite link (FR-MEM-01/02), guest add (FR-MEM-03),
  * owner removal and member leave with balance confirmations
  * (FR-MEM-05/06), roles and sharing status (FR-MEM-09).
+ *
+ * v2-14-10 (owner pass): a Notes card — shared trip notes with full
+ * CRUD and an "Important" pin list. Every member writes (RLS §9.3,
+ * the v2-14-10 migration); edits stream in over Realtime; archived
+ * trips keep the card read-only (BR-03).
+ *
+ * v2-14-12 (owner pass): the Notes card's reference-design restyle —
+ * a compose card (textarea over its own action row: "Pin as important"
+ * pill, Ctrl + Enter hint, Add note — the shortcut actually works),
+ * Important / Other-notes section headers with count badges, and every
+ * note rendered as its own card (the member/TripNoteRow restyle).
  */
 import { buildInviteUrl, initialOf, roleLabel } from '~/lib/trips'
+import { MAX_NOTE_BODY_LENGTH, importantNotes, orderNotes } from '~/lib/notes'
+
 
 definePageMeta({ middleware: 'auth' })
 
@@ -44,13 +57,22 @@ const inviteUrl = computed(() =>
 
 onMounted(() => {
   if (!trip.value) load()
+  if (notesLoading.value) loadNotes()
 })
 
-// Member changes stream in through the wrapper's subscription; refresh
-// locally too so direct navigation stays live.
-useRealtimeTables([{ table: 'trip_members', filter: `trip_id=eq.${tripId}` }], () => {
-  load()
-})
+// Member and note changes stream in through the wrapper's subscription;
+// refresh locally too so direct navigation stays live (trip_notes joins the
+// supabase_realtime publication in the v2-14-10 migration).
+useRealtimeTables(
+  [
+    { table: 'trip_members', filter: `trip_id=eq.${tripId}` },
+    { table: 'trip_notes', filter: `trip_id=eq.${tripId}` },
+  ],
+  () => {
+    load()
+    loadNotes()
+  },
+)
 
 // ── Invite link (FR-MEM-01, EI-08 pattern: feature-detect clipboard) ──
 async function copyInviteLink() {
@@ -146,10 +168,97 @@ async function leave(force: boolean) {
   }
   await navigateTo('/trips', { replace: true })
 }
+
+// ── Notes (v2-14-10) ──────────────────────────────────────────────────
+const {
+  notes,
+  notesLoading,
+  notesError,
+  notesStale,
+  load: loadNotes,
+  addNote,
+  updateNote,
+  deleteNote,
+} = useTripNotes(tripId)
+
+// Create form
+const newNoteBody = ref('')
+const newNoteImportant = ref(false)
+const addingNote = ref(false)
+const noteError = ref('')
+
+// Inline edit of one note at a time
+const editingNoteId = ref<string | null>(null)
+const editNoteBody = ref('')
+const savingNoteEdit = ref(false)
+
+// Delete confirmation
+type NoteRow = (typeof notes.value)[number]
+const deleteNoteTarget = ref<NoteRow | null>(null)
+const deletingNote = ref(false)
+
+/** The card order: pinned "Important" first, then the rest (§lib/notes). */
+const orderedNotes = computed(() => orderNotes(notes.value))
+const pinnedNotes = computed(() => importantNotes(notes.value))
+const regularNotes = computed(() => orderedNotes.value.filter((n) => !n.important))
+
+async function submitNewNote() {
+  noteError.value = ''
+  addingNote.value = true
+  const error = await addNote({ body: newNoteBody.value, important: newNoteImportant.value })
+  addingNote.value = false
+  if (error) {
+    noteError.value = error
+    return
+  }
+  newNoteBody.value = ''
+  newNoteImportant.value = false
+}
+
+function startNoteEdit(note: NoteRow) {
+  editingNoteId.value = note.id
+  editNoteBody.value = note.body
+  noteError.value = ''
+}
+
+function cancelNoteEdit() {
+  editingNoteId.value = null
+  editNoteBody.value = ''
+}
+
+async function saveNoteEdit(note: NoteRow) {
+  savingNoteEdit.value = true
+  const error = await updateNote(note.id, { body: editNoteBody.value })
+  savingNoteEdit.value = false
+  if (error) {
+    noteError.value = error
+    return
+  }
+  editingNoteId.value = null
+  editNoteBody.value = ''
+}
+
+async function toggleNoteImportant(note: NoteRow) {
+  const error = await updateNote(note.id, { important: !note.important })
+  if (error) noteError.value = error
+}
+
+async function confirmDeleteNote() {
+  if (!deleteNoteTarget.value) return
+  deletingNote.value = true
+  const error = await deleteNote(deleteNoteTarget.value.id)
+  deletingNote.value = false
+  deleteNoteTarget.value = null
+  if (error) noteError.value = error
+}
 </script>
 
 <template>
-  <div class="grid gap-6">
+  <div class="grid grid-cols-1 gap-6">
+    <!-- v2-14-10: every single-column grid on this page declares grid-cols-1
+         (minmax(0,1fr)) — the v2-14-9 grid-blowout lesson — so the new Notes
+         card's long unbreakable bodies (URLs) wrap instead of pushing the
+         page sideways. -->
     <p v-if="actionError" class="text-destructive text-sm" role="alert">{{ actionError }}</p>
     <p v-if="actionNotice" class="text-primary text-sm" role="status">{{ actionNotice }}</p>
 
@@ -161,7 +270,7 @@ async function leave(force: boolean) {
           Anyone who opens this link and signs in can join the trip (up to 20 members).
         </CardDescription>
       </CardHeader>
-      <CardContent class="grid gap-3">
+      <CardContent class="grid grid-cols-1 gap-3">
         <div class="flex gap-2">
           <Input :model-value="inviteUrl" readonly aria-label="Invite link" class="font-mono text-xs" />
           <Button variant="outline" class="shrink-0" @click="copyInviteLink">
@@ -172,7 +281,7 @@ async function leave(force: boolean) {
           v-if="isOwner"
           variant="ghost"
           size="sm"
-          class="justify-start px-0 text-muted-foreground"
+          class="justify-start px-0 text-left text-muted-foreground whitespace-normal"
           @click="regenOpen = true"
         >
           Regenerate link (invalidates the current one)
@@ -189,7 +298,7 @@ async function leave(force: boolean) {
         </CardDescription>
       </CardHeader>
 
-      <CardContent class="grid gap-3">
+      <CardContent class="grid grid-cols-1 gap-3">
         <!-- Owner: add guest (FR-MEM-03) -->
         <form v-if="isOwner && !isArchived" class="flex gap-2" @submit.prevent="addGuest">
           <Input
@@ -257,6 +366,185 @@ async function leave(force: boolean) {
             {{ leaving ? 'Leaving…' : 'Leave trip' }}
           </Button>
         </div>
+      </CardContent>
+    </Card>
+
+    <!-- ── Notes (v2-14-10 → v2-14-12 restyle) ──────────────────── -->
+    <Card data-testid="notes-card">
+      <CardHeader>
+        <CardTitle class="text-base">Notes</CardTitle>
+        <CardDescription>
+          Shared with your trip group. Star a note to pin it to the top.
+        </CardDescription>
+      </CardHeader>
+      <CardContent class="grid grid-cols-1 gap-3">
+        <!-- Offline snapshot marker (FR-PWA-03: cached data is marked) -->
+        <p
+          v-if="notesStale && !notesError"
+          class="rounded-xl border border-amber-300/80 bg-amber-50/85 px-4 py-3 text-sm text-amber-900 shadow-sm backdrop-blur-sm dark:border-amber-600/40 dark:bg-amber-950/60 dark:text-amber-200"
+          role="status"
+          data-testid="notes-stale-banner"
+        >
+          You're offline — showing the notes you last viewed. They may be outdated.
+        </p>
+
+        <p v-if="noteError" class="text-destructive text-sm" role="alert">{{ noteError }}</p>
+
+        <!-- Compose (v2-14-12): one field-well card — the textarea over
+             its own action row, the owner's reference design ("Pin as
+             important" pill, Ctrl + Enter hint, Add note). Hidden on
+             archived trips (BR-03). -->
+        <form v-if="!isArchived" class="grid grid-cols-1 gap-2" @submit.prevent="submitNewNote">
+          <div
+            class="rounded-lg border border-input bg-card/55 shadow-[inset_0_1px_2px_rgb(3_18_12/0.05)] transition-[color,box-shadow,border-color] outline-none focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50"
+          >
+            <textarea
+              v-model="newNoteBody"
+              :maxlength="MAX_NOTE_BODY_LENGTH"
+              aria-label="New note"
+              placeholder="e.g. Airbnb lockbox is 4825, bring powerbank & raincoat..."
+              class="min-h-[72px] w-full resize-none bg-transparent px-3.5 pt-3 pb-2.5 text-base outline-none placeholder:text-muted-foreground md:text-sm"
+              @keydown.ctrl.enter.prevent="submitNewNote"
+              @keydown.meta.enter.prevent="submitNewNote"
+            />
+            <div
+              class="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 px-2.5 py-2"
+            >
+              <label
+                class="relative flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition-colors has-[:focus-visible]:border-ring has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50"
+                :class="
+                  newNoteImportant
+                    ? 'border-amber-400/60 bg-amber-50/85 text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-300'
+                    : 'border-border/70 text-muted-foreground'
+                "
+              >
+                <!-- The checkbox itself is a transparent full-pill overlay:
+                     the whole pill toggles, keyboard focus rides the input,
+                     and the pill lights up via has-[:focus-visible]. -->
+                <input
+                  v-model="newNoteImportant"
+                  type="checkbox"
+                  class="absolute inset-0 size-full cursor-pointer opacity-0"
+                />
+                <svg
+                  viewBox="0 0 24 24"
+                  :fill="newNoteImportant ? 'currentColor' : 'none'"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                  class="size-3.5"
+                  :class="newNoteImportant ? 'text-amber-500' : ''"
+                >
+                  <path
+                    d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"
+                  />
+                </svg>
+                Pin as important
+              </label>
+              <div class="flex items-center gap-2.5">
+                <span class="text-[10px] font-medium text-muted-foreground/80">
+                  Ctrl + Enter
+                </span>
+                <Button type="submit" size="sm" :disabled="addingNote">
+                  {{ addingNote ? 'Adding…' : 'Add note' }}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </form>
+
+        <div v-if="notesLoading" class="text-muted-foreground py-6 text-center text-sm">
+          Loading notes…
+        </div>
+        <p v-else-if="notesError" class="text-destructive text-sm" role="alert">
+          {{ notesError }}
+        </p>
+        <p v-else-if="isArchived" class="text-muted-foreground text-xs">
+          The trip is archived — notes stay readable but can no longer change.
+        </p>
+
+        <!-- Important: the pinned notes, always first (v2-14-12 header:
+             amber star + count badge, the reference design). -->
+        <div v-if="pinnedNotes.length" class="grid grid-cols-1 gap-2" data-testid="important-notes-list">
+          <p class="flex items-center gap-1.5 text-xs font-medium">
+            <svg
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              class="text-amber-500 size-3.5"
+            >
+              <path
+                d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"
+              />
+            </svg>
+            Important
+            <span
+              class="ml-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-[10px] font-semibold text-muted-foreground tabular-nums"
+            >
+              {{ pinnedNotes.length }}
+            </span>
+          </p>
+          <ul class="grid grid-cols-1 gap-2">
+            <li v-for="note in pinnedNotes" :key="note.id">
+              <TripNoteRow
+                v-model:edit-body="editNoteBody"
+                :note="note"
+                :archived="isArchived"
+                :editing="editingNoteId === note.id"
+                :saving="savingNoteEdit"
+                :mine="note.created_by === user?.id"
+                @start-edit="startNoteEdit(note)"
+                @cancel-edit="cancelNoteEdit"
+                @save-edit="saveNoteEdit(note)"
+                @toggle-important="toggleNoteImportant(note)"
+                @request-delete="deleteNoteTarget = note"
+              />
+            </li>
+          </ul>
+        </div>
+
+        <!-- The rest, in the order they were written (count badge on the
+             header too, per the reference). -->
+        <div v-if="regularNotes.length" class="grid grid-cols-1 gap-2" data-testid="other-notes-list">
+          <p class="flex items-center gap-1.5 text-xs font-medium">
+            Other notes
+            <span
+              class="ml-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-[10px] font-semibold text-muted-foreground tabular-nums"
+            >
+              {{ regularNotes.length }}
+            </span>
+          </p>
+          <ul class="grid grid-cols-1 gap-2">
+            <li v-for="note in regularNotes" :key="note.id">
+              <TripNoteRow
+                v-model:edit-body="editNoteBody"
+                :note="note"
+                :archived="isArchived"
+                :editing="editingNoteId === note.id"
+                :saving="savingNoteEdit"
+                :mine="note.created_by === user?.id"
+                @start-edit="startNoteEdit(note)"
+                @cancel-edit="cancelNoteEdit"
+                @save-edit="saveNoteEdit(note)"
+                @toggle-important="toggleNoteImportant(note)"
+                @request-delete="deleteNoteTarget = note"
+              />
+            </li>
+          </ul>
+        </div>
+
+        <p
+          v-if="!notesLoading && !notesError && notes.length === 0"
+          class="text-muted-foreground py-6 text-center text-sm"
+        >
+          No notes yet — write the first one above.
+        </p>
       </CardContent>
     </Card>
 
@@ -339,6 +627,31 @@ async function leave(force: boolean) {
           <Button variant="outline" @click="leaveForceOpen = false">Stay on the trip</Button>
           <Button variant="destructive" :disabled="leaving" @click="leave(true)">
             {{ leaving ? 'Leaving…' : 'Leave anyway' }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <!-- ── Delete note confirmation (v2-14-10) ──────────────────────── -->
+    <Dialog
+      :open="deleteNoteTarget !== null"
+      @update:open="(v) => !v && (deleteNoteTarget = null)"
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Delete this note?</DialogTitle>
+          <DialogDescription>
+            It disappears for every member of the trip. There is no undo.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" @click="deleteNoteTarget = null">Keep the note</Button>
+          <Button
+            variant="destructive"
+            :disabled="deletingNote"
+            @click="confirmDeleteNote"
+          >
+            {{ deletingNote ? 'Deleting…' : 'Delete note' }}
           </Button>
         </DialogFooter>
       </DialogContent>

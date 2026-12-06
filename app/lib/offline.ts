@@ -71,11 +71,12 @@ const SNAPSHOT_PREFIX = 'pasyal:snap:v1:'
 /**
  * Snapshot kinds (FR-PWA-03): `trip` / `itinerary` / `expenses` per trip,
  * `balances` per trip (v2.11), `settlements` per trip (v2-14-2 — the
- * expenses tab's per-row record buttons depend on payments), plus the
+ * expenses tab's per-row record buttons depend on payments), `notes` per
+ * trip (v2-14-10 — the Members tab's Notes card reads offline), plus the
  * pseudo-trip `__trips_list` under `expenses` for the trips index.
  */
 export function snapshotKey(
-  kind: 'trip' | 'itinerary' | 'expenses' | 'balances' | 'settlements',
+  kind: 'trip' | 'itinerary' | 'expenses' | 'balances' | 'settlements' | 'notes',
   tripId: string,
 ): string {
   return `${SNAPSHOT_PREFIX}${kind}:${tripId}`

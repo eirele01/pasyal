@@ -6,7 +6,7 @@ itinerary and live location). Source of truth for requirements:
 substitute. This file is updated at the end of every milestone and read
 before starting the next one.
 
-Last updated: **2026-12-06 — v2-14-9 delivered (`pasyal-v2-14-9.zip`): the owner's v2-14-9 brief — Itinerary: the "Open booking" and "Open in Maps" pills STILL stacked on real phones; Balances: the "Members Balance" drill-down modal overlapped the screen sideways. **Root causes, both measured with a production-build probe** (scripts/probe-v219-drill.mjs, 360/320-px viewports): (a) v2-14-5 had put the pills in one row INSIDE the item's content column — flanked by the number circle and the two action-button columns, the column can measure under the pills' combined width (text zoom / narrow devices), where the flex-wrap stacked them again; (b) the drill-down's rows sat in single-column `grid` stacks whose implicit auto track sizes to the rows' MAX-CONTENT — the classic GRID BLOWOUT (grid items carry min-width:auto): 682 px of track inside a 318-px sheet with long titles, the Record buttons off-screen to the right, and the same defect on the page behind (396 px on a 360-px viewport). **Fixes**: (a) the itinerary item card is a TWO-BAND layout — the facts row (number circle · title/time/place/description · action buttons) followed by a full-card-width footer band (pl-10 indent) holding the pills (flex-NOWRAP) and the "edited by" line, so the two pills share one line by construction; the owner-approved D45 fact order (Title → Time → Location → Description → Open booking → Open in Maps → Edited by) is preserved; (b) every single-column grid on the Balances page — the page root, both CardContent stacks, the Net balances list, the drill body + its two who-owes lists + the expense sub-lists + the every-expense/payment lines, and the record dialog's form + "What's it for?" panel + option list + the five field wrappers — now declares `grid-cols-1` (minmax(0,1fr)), so each track is exactly its container and the rows' own min-w-0/truncate/shrink-0 rules do the fitting: names wrap, titles ellipsize, amounts and Record buttons stay fully visible, nothing scrolls sideways (the dialog's long member-name <select> was the last offender found by the visual pass). Markup order untouched; class-only changes on Balances, one structural band move on Itinerary; no data paths, no deps, no CSS token changes. **Gates**: lint 0 · typecheck 0 · vitest 240 passed/52 skipped (unchanged — the fixes are pure template) · build green · budget 172.9/300 KB gz (±0.0) · mocked Playwright 69 passed + 10 env-gated (67+2, both proven against the old code — each fails exactly at its new assertion when the pre-fix files are swapped back: the drill spec at the off-screen-controls check (9 controls off-screen), the pills spec at the same-top-edge check). The drill spec signs in with mockTripDetailLong (long names/titles reproducer) at 360 px; the pills spec runs at 320 px — the worst-case width where the old column (~176 px) fell under the pills' ~188 px. Production visual pass (scripts/visual-v219.mjs, port 4182): pills one row at 360 AND 320 px (bookingRight 168, mapsRight 267), drill and record dialogs with no horizontal scroll and zero off-screen controls, page-level docScrollW == innerW; screenshots pixel-verified. Diff vs the v2-14-8 zip = app/pages/trips/[id]/itinerary/index.vue + app/pages/trips/[id]/balances.vue + tests/e2e/pages.spec.ts (+2 specs + the long-data handler) + scripts/probe-v219-drill.mjs (new) + scripts/visual-v219.mjs (new) + this doc; tree restored from download/pasyal-v2-14-8.zip (sandbox recycle) and diff-verified before the work; the recycled .output was rebuilt before probing (the first probe had hit a stale build); Playwright chromium reinstalled (cache cleared by the recycle). Owner action still open from v2-14-1: `supabase db push` for the purpose columns.**
+Last updated: **2026-12-06 — v2-14-12 delivered (`pasyal-v2-14-12.zip`): the owner's single ask — restyle the Members tab's Notes card to match the two reference screenshots he uploaded. The compose area is now one field-well card (textarea over its own action row: a "Pin as important" star pill — amber when active, a "Ctrl + Enter" hint with the shortcut REALLY wired (Ctrl/⌘+Enter submits), and the emerald "Add note"); the sections carry the reference headers ("Important ★" + "Other notes", each with a count badge); and every note is its own card — important ones amber-tinted with the filled star top-right, each with the reference footer (per-author colored avatar initials · "You"/name/"Former member" · the new relative stamps ("Just now"/"Xm ago"/"Xh ago", medium date past a day) · edited marker) and Copy / Edit / Delete actions — Copy is NEW (clipboard write + a "Copied!" flash), the star/edit/delete contracts are untouched. Three pure helpers landed in `app/lib/notes.ts` (`initialsOf`, `noteAvatarClass` — the stable per-author avatar tint, `formatNoteWhen`), all unit-tested (+11 cases; vitest 263 passed/52 skipped); the e2e notes spec follows the new surface (the "You" footer, Ctrl+Enter-driven create and validation, clipboard-verified Copy: 70 passed + 10 env-gated); lint 0 · typecheck 0 · build green · budget 173.0/300 KB (±0.0); `scripts/visual-v21412.mjs` light+dark 390×844 shots + geometry (note cards 308 px inside the 390 track) with VLM sign-off in both schemes. One page + one component + one lib changed — nothing else.**473 px wide on the rebuilt v2-14-10 tree (a sideways scroll on a 390-px phone all along — the record buttons were half off-screen, which is why they looked bad)**. The v2-14-9 `grid-cols-1` (minmax(0,1fr)) lesson is now applied to this page (root + the filter sheet's single-column grids); with the constrained track the middle column grew from 97–108 px truncated to 177–187 px full ("Train to Kyoto" no longer ellipsizes), the meta wraps cleanly at a space for the longest payer names (the documented v2-13 degradation), and an objective probe reports scrollW == innerW == 390, zero off-screen elements, chips 112–124 × 28 px. **Gates**: lint 0 · typecheck 0 · vitest 252 passed/52 skipped (no logic touched) · build green · budget 173.0/300 KB gz (+0.0) · mocked Playwright 70 passed + 10 env-gated (full suite re-run after the row restructure). Production visual pass (scripts/visual-v21411.mjs, port 4174, light + dark): the list and the detail header VLM-reviewed clean — titles fully readable, chips quiet and legible in both schemes, the three detail pills identical height/border/padding; scripts/probe-v21411.mjs pins the geometry (scrollW, overflow count, chip/title boxes, ancestor chain). Diff vs the v2-14-10 zip = app/pages/trips/[id]/expenses/index.vue + app/pages/trips/[id]/expenses/[expenseId]/index.vue + tests/e2e/pages.spec.ts (1 assertion) + scripts/visual-v21411.mjs (new) + scripts/probe-v21411.mjs (new) + this doc; tree verified against the extracted v2-14-10 zip before the work. No migration — no owner action beyond the still-open `supabase db push` from v2-14-1.**
 ---
 
 ## Milestones (SPEC §14.2)
@@ -57,7 +57,276 @@ Last updated: **2026-12-06 — v2-14-9 delivered (`pasyal-v2-14-9.zip`): the own
 
 ---
 
-## Current state — v2-14-9 (Itinerary: one-row link pills; Balances: no sideways scroll in the drill-down, 2026-12-06)
+## Current state — v2-14-12 (Members tab: the Notes card's reference-design restyle, 2026-12-06)
+
+The owner's brief (on top of the delivered v2-14-11 baseline), from real
+usage: "Base on pasyal-v2-14-11, I want to improve some UI/UX and
+functionality, base on my actual usage. Member Page: 1. In Notes Card, I
+want to improve the UI/UX. I will upload the reference design. remember
+to focus only on what task i gave you. update the project state after.
+name the latest zip file with pasyal-v2-14-12.zip" — with two reference
+screenshots (a compose card — textarea over its own action row: star
+"Pin as important" pill, "Ctrl + Enter" hint, "Add note" — and per-note
+cards under "Important ★ 2" / "Other notes 3" headers, each with an
+avatar-initials · author · timestamp footer and Copy / Edit / Delete
+actions, important ones amber-tinted).
+
+**The restyle** (one page, one component, one lib — nothing else):
+
+- **`app/pages/trips/[id]/index.vue`** — the compose area becomes ONE
+  field-well card (the reference design): the textarea sits borderless
+  over its own action row (hairline divider) — the reference's
+  example placeholder ("e.g. Airbnb lockbox is 4825, bring powerbank &
+  raincoat..."), a "Pin as important" star pill on the left (outline
+  neutral, amber-tinted when active; the checkbox itself is a
+  transparent full-pill overlay so the whole pill toggles, keyboard
+  focus rides the input and lights the pill via `has-[:focus-visible]`),
+  and "Ctrl + Enter" + "Add note" on the right — the shortcut is now
+  REAL: Ctrl/⌘+Enter on the textarea submits (and the e2e drives
+  validation AND creation through it). "Add note" is the card's one
+  emerald action (the style guide's one-per-view rule). Sections grow
+  reference headers — "Important" keeps its amber star, both it and the
+  new "Other notes" carry a count badge (`tabular-nums` pill) — and the
+  card description is the reference's one-sentence copy. Every grid on
+  the card stays `grid-cols-1` (the v2-14-9 lesson).
+- **`app/components/member/TripNoteRow.vue`** — each note is its own
+  card (rounded-xl, the app's in-card well material), no longer a
+  divided-inset list row: important notes read as **amber cards**
+  (`bg-amber-50/85` + amber border, amber hairline above the footer,
+  dark: `amber-950/40`), regular ones stay neutral. The pin star moves
+  top-right of the body (filled amber when pinned, quiet outline when
+  not — same aria-pressed/name contract, so the v2-14-10 star tests
+  pass untouched). The footer line is the reference's: **avatar
+  initials** (size-5 rounded-md, a stable per-author tint —
+  `noteAvatarClass`, white initials) · author (`You` when the signed-in
+  member wrote it, else the name, else "Former member") · **the new
+  relative stamp** (`formatNoteWhen`: "Just now" / "Xm ago" / "Xh ago",
+  medium date past a day) · "edited" when touched — then **Copy** (new:
+  clipboard write, the button flashes "Copied!" with `aria-live`;
+  silent no-op if the clipboard is blocked — the text stays selectable),
+  Edit and Delete (hidden on archived trips, BR-03; Copy stays: it
+  mutates nothing). Edit mode is unchanged (the shared Textarea editor
+  inside the card).
+- **`app/lib/notes.ts`** — three pure helpers for the above:
+  `initialsOf` ("Maria S." → "MS", "Former member" → "FM", one word →
+  its letter), `noteAvatarClass` (stable 8-tint palette hash — the
+  class literals live in the file so Tailwind emits them), and
+  `formatNoteWhen` (the relative stamps; invalid input → ""), all
+  unit-tested.
+
+Tests and verification:
+
+- `tests/unit/notes.spec.ts` — +11 cases: initials, palette stability
+  and spread, and the when-formatter's boundaries (minute/hour/day,
+  clock skew, invalid). Vitest **263 passed** / 52 skipped (252 before).
+- `tests/e2e/pages.spec.ts` — the v2-14-10 notes spec follows the new
+  surface: the "by Ana" indicator asserts the **"You"** footer (the
+  owner authored the seed), create/validation runs through
+  **Ctrl+Enter**, the pin checkbox answers its new "Pin as important"
+  label, and two NEW assertions cover Copy end-to-end (clipboard
+  permissions granted; the seeded body is read back off the clipboard).
+  Mocked Playwright: **70 passed** + 10 env-gated (69 before, all green
+  in full re-run).
+- Full gates on the final tree: lint 0 · typecheck 0 (vue-tsc) ·
+  build green · bundle **173.0/300 KB** (±0.0) · vitest 263/52.
+- `scripts/visual-v21412.mjs` (new, port 4175) — light + dark 390 × 844
+  shots of the Notes card seeded like the reference (You "Just now"
+  long test note, Former member's powerbank note, Maria S.'s host
+  contact, an edited meet-up note) + objective geometry: card 358 px,
+  note cards 308 px, compose 168 px — all inside the 390 track, headers
+  read "Important 2" / "Other notes 3". VLM review of all four shots:
+  amber tinting correct in both schemes, avatars/initials (FM · A · MS)
+  legible, relative stamps render ("9h ago", "Just now", "7h ago"),
+  Copy/Edit/Delete consistent, the active pill "amber with filled star"
+  confirmed; the header overlap seen in the captures is the
+  element-screenshot artifact under sticky chrome (documented in the
+  v2-14-11 pass), not a layout defect.
+
+Deliverable: `download/pasyal-v2-14-12.zip`.
+
+No migration, no environment change, no new dependency. Owner action:
+none for this delivery (the `supabase db push` from v2-14-1 stays
+open).
+
+## Previous state — v2-14-11 (Expenses: the Pay chip + the matched-height detail pills, 2026-12-06)
+
+The owner's brief (on top of the delivered v2-14-10 baseline), from real
+usage: "Base on pasyal-v2-14-10, I want to improve some UI/UX and
+functionality, base on my actual usage. Expenses Page: I think the
+'Record Payment' button in the list is not Visually Appealing to my eyes,
+what is the best solution for this? remove the button because it already
+a button inside the expenses details or improve the button to make it
+aesthetic UI/UX? 2. the 'Pay your share' button inside the Expenses
+Details is not same height with the other button like the edit and
+delete. remember to focus only on what task i gave you. update the
+project state after. name the latest zip file with pasyal-v2-14-11.zip"
+
+**The decision on question 1 — improve, not remove.** The per-row entry
+was the owner's own v2-14-2 request ("create a record button on each
+expenses that not yet paid"), and removing it would bury that flow two
+navigations deep (detail → Pay your share, or Balances → drill-down →
+Record). What read as "not visually appealing" was its WEIGHT: a 141-px
+outlined glass pill with 14-px text repeated on every unpaid row — and,
+as the measurement below shows, half of it was literally off-screen. So
+the button became a compact chip that carries real information instead
+of chrome:
+
+- **`app/pages/trips/[id]/expenses/index.vue`** — every row the
+  signed-in member still owes a share of grows a soft-tinted
+  **"Pay ₱X"** chip (`bg-primary/10 text-primary`, h-7, 11-px
+  semibold tabular, a 12-px banknote line icon, the iOS press scale and
+  focus ring) on a **trailing line right-aligned under the amount
+  column** — money with money — so the v2-13 three-column row keeps its
+  FULL width and the middle column gets 177–187 px instead of the
+  60–100 px any inline variant (the 141-px v2-14-2 pill included) would
+  leave. The chip shows the exact number `expenseOutstandingMap`
+  computes for that expense — the same number the record dialog
+  prefills — and keeps the identical `/balances?expense=<id>` hand-off
+  (one recording flow, two entry points, D53 unchanged), the same
+  attribution semantics, the same offline snapshot truth, and the same
+  sibling-of-the-link placement (valid interactive nesting). The
+  accessible name reads "Record payment for <title> — pay ₱X".
+- **The page finally gets the v2-14-9 grid fix** — the real disease
+  behind the "not appealing" symptom, measured on the REBUILT v2-14-10
+  tree before touching anything: `docScrollW = 473` on a 390-px phone
+  (`scripts/probe-v21411.mjs`). The page root was a bare single-column
+  grid, so its implicit auto track sized to the rows' max-content and
+  the whole page carried a sideways scroll — the record buttons were
+  clipped at the fold, the stat card's "+2 more" and "Add expense" sat
+  past the fold. Root + every single-column grid in the filter sheet
+  now declares `grid-cols-1` (minmax(0,1fr)); after the fix the probe
+  reports scrollW == innerW == 390, **zero** off-screen elements,
+  titles un-truncated ("Train to Kyoto" fits whole), and the meta line
+  wraps cleanly at a space for the longest payer names (the documented
+  v2-13 degradation, unchanged).
+- **`app/pages/trips/[id]/expenses/[expenseId]/index.vue`** — "Pay
+  your share" was the last remaining `as-child` + NuxtLink pill in the
+  detail header, and on the owner's real device it rendered a different
+  height from the Edit/Delete buttons beside it (the same anchor/button
+  asymmetry v2-13-3 diagnosed and fixed for Edit). It is now the same
+  plain `Button size="sm" variant="outline"` with
+  `@click="navigateTo(...)"` — identical element, variant and size as
+  Edit and Delete, so the three pills are 32 px tall by construction in
+  any browser.
+
+Tests and verification:
+
+- `tests/e2e/pages.spec.ts` — one assertion edited: the "pay only that
+  expense" spec's `getByRole('link', … 'Pay your share')` becomes
+  `getByRole('button', …)` (the element is a real button now). The
+  v2-14-2 spec is untouched and still passes — it targets
+  `a[href*="/balances?expense="]`, which the chip still is.
+- Full gates re-run on the final tree: lint 0 · typecheck 0 · vitest
+  252 passed/52 skipped · build green · bundle 173.0/300 KB gz · mocked
+  Playwright 70 passed + 10 env-gated (re-run in full after the row
+  restructure).
+- `scripts/visual-v21411.mjs` (new, port 4174) — light + dark 390 × 844
+  screenshots of the list and the detail header plus objective geometry
+  (chip boxes, pill boxes); `scripts/probe-v21411.mjs` (new) — the
+  scrollW/overflow/title measurement harness that caught the 473-px
+  blowout. VLM review of the final shots: titles fully readable, chips
+  quiet and legible in both schemes, the three detail pills identical
+  height/border/padding, nothing clipped.
+
+Deliverable: `download/pasyal-v2-14-11.zip`.
+
+No migration, no environment change, no new dependency. Owner action:
+none for this delivery (the `supabase db push` from v2-14-1 stays
+open).
+
+## Previous state — v2-14-10 (Members tab: a Notes card — full CRUD + the Important pin list, 2026-12-06)
+
+The owner's brief (on top of the delivered v2-14-9 baseline), from real
+usage: "Base on pasyal-v2-14-9, I want to improve some UI/UX and
+functionality, base on my actual usage. Member Page: I want to add a
+card for 'Notes' for additional Notes CRUD and List for important
+notes on trip. remember to focus only on what task i gave you. update
+the project state after. name the latest zip file with
+pasyal-v2-14-10.zip"
+
+What shipped — one feature, the owner's whole ask:
+
+- **`supabase/migrations/20261206000000_v21410_trip_notes.sql` (new)** —
+  the `trip_notes` table: `body` text (1–2000 chars, the same check the
+  client validates), `important` boolean, `created_by` → profiles (the
+  "by <name>" indicator, the itinerary's FR-ITN-06 language), timestamps.
+  Security mirrors the house pattern exactly: member-only RLS (§9.3,
+  `is_trip_member` on all four statements), the archived-read-only guard
+  (BR-03, `trip_writable_guard_direct`), the realtime publication (guarded
+  DO block, M3 pattern), and explicit grants for authenticated +
+  service_role with anon revoked (the M6 changelog-45329 rule — new tables
+  carry their own GRANTs). Applied by the owner with `supabase db push`.
+- **`app/lib/notes.ts` (new)** — the pure helpers: `validateNoteBody`
+  (trim-then-measure, messages in the EI-08 voice), `normalizeNoteBody`,
+  `orderNotes` (important first; then written order — oldest first; id as
+  the stable tie-break so every member sees one list) and `importantNotes`
+  (the pin list). No framework imports, unit-tested in
+  `tests/unit/notes.spec.ts` (12 tests: limit edges, empty/blank refusal,
+  trim semantics, ordering tables, non-mutation).
+- **`app/composables/useTripNotes.ts` (new)** — load (with the embedded
+  author profile), add, update, delete; error strings return to the card.
+  Offline philosophy, scoped like the itinerary screen's documented
+  decision: successful loads are snapshotted (FR-PWA-03; a new `notes`
+  kind in `app/lib/offline.ts`'s `snapshotKey`) and restored with the
+  amber "possibly outdated" banner; WRITES are online-only — offline they
+  refuse with the OFFLINE_BLOCKED_MESSAGE instead of failing silently
+  (§10.2). FR-PWA-04's write queue still covers only expenses and
+  itinerary edits, the documented M5 scope.
+- **`app/pages/trips/[id]/index.vue` (the Members tab)** — the new Notes
+  card after the Members card: a create form (textarea + the
+  "Mark as important" pill checkbox + Add note), the **Important pin
+  list** (amber star + hairline amber border, always above everything,
+  `data-testid="important-notes-list"`), the regular notes in written
+  order, inline edit (one row at a time swaps to the editor), star
+  toggle, and delete-with-confirm dialog. The card shows the author +
+  date + "edited" per row, the empty state, the stale banner, and archived
+  trips keep it read-only (BR-03 — form and row actions hidden, an
+  explainer line). Realtime: the page's existing subscription now also
+  listens to `trip_notes`, so a note written by one member appears for
+  the others without a refresh.
+- **`app/components/member/TripNoteRow.vue` (new)** — one note row (read
+  mode: pre-wrap body, by-line, star/Edit/Delete; edit mode: the
+  editor). Star is an aria-pressed icon button whose accessible name
+  flips between "Mark as important" / "Remove from Important".
+- **`app/types/database.types.ts`** — the `trip_notes` table types (Row /
+  Insert / Update, the created_by FK relationship) + `TripNote` /
+  `NoteWithAuthor`.
+
+Grid-blowout hardening the visual pass forced (measured, not guessed —
+`scripts/probe-v21410-width.mjs` + the first visual run reported the card
+at 879 px inside a 360-px viewport with a long URL body): every
+single-column grid on the Members page — the page root, both existing
+cards' CardContents, the Notes create form, the Important section and the
+row editor — now declares `grid-cols-1` (minmax(0,1fr)), the v2-14-9
+lesson applied to this page before the new card could inherit it. The
+same pass caught a PRE-EXISTING 320-px overflow: the
+"Regenerate link (invalidates the current one)" ghost button's
+`whitespace-nowrap` label overflowed its box and pushed the page to
+356 px — it now wraps (`whitespace-normal text-left`).
+
+Tests:
+
+- `tests/unit/notes.spec.ts` (new, 12) — validation edges (the 2000
+  boundary both sides, trim semantics), ordering tables (pin priority,
+  written order, id tie-break), importantNotes filter.
+- `tests/e2e/pages.spec.ts` (+1): `the Members tab offers a Notes card
+  with create, pin, edit and delete (v2-14-10)` — signs in with a new
+  stateful `notesRoute` handler (POST/PATCH/DELETE mutate the in-memory
+  list the GET returns): empty-note refusal client-side, create with the
+  important pill, the pin lands in the Important list (aria-pressed),
+  inline edit rewrites the body, unpin leaves the Important list but
+  keeps the card row, pin-back from the regular list, delete-with-confirm
+  removes it, the seeded note survives everything.
+- `scripts/visual-v21410.mjs` (new, port 4183) + the probe: card and
+  editor fully on-screen at 360 AND 320 px, docScrollW == innerW, zero
+  off-screen controls; the Important section's amber accent pixel-verified.
+
+Deliverable: `download/pasyal-v2-14-10.zip`.
+
+Owner action: `supabase db push` (still open from v2-14-1; now also
+covers the trip_notes table).
+
+## Previous state — v2-14-9 (Itinerary: one-row link pills; Balances: no sideways scroll in the drill-down, 2026-12-06)
 
 The owner's brief (on top of the delivered v2-14-8 baseline), from field
 usage: "Base on pasyal-v2-14-8, I want to improve some UI/UX and
@@ -2618,6 +2887,7 @@ date inputs verified fine after that; footer text cleared the tab bar
 | D51 | **The Expenses page owner-pass (v2.13 follow-up):** three requests, one page. (1) The stat card becomes two purposeful rows — small-caps count label + member-initial cluster up top, big tabular total + Add action below — killing the single flex-wrap line whose unpredictable wrapping was the owner's "not properly aligned" report (the reference's per-head figure still deliberately absent, D50). (2) The filters move behind a `Filter` pill into the shared glass sheet: category / member / date-range on the same reactive refs (FR-EXP-10 unchanged, live-apply), an active-count dot on the pill, Clear all + Done in the footer; the toolbar becomes search-with-magnifier + that pill (the reference layout). The owner says "member", so the aria-label becomes "Filter by member" (options "Paid by X" keep the payer semantics). (3) Every row is three columns — a 40-px category icon tile (stroked line icon per category, `role="img"` aria-label), title + ONE meta line, amount + split-type pill; the category Badge is replaced by the tile, and a new `formatDateShort` ("Nov 11", month-day, in `app/lib/trips.ts`, unit-tested) plus measured geometry (rows `px-3 py-3` `gap-2.5`, 11-px caption meta) keeps the full "Nov 11 · paid by X · N sharers" on one line at 390 px (176.7 px in 177 px; longer names wrap cleanly at a space). The e2e UI-06 contract updated to open the sheet first (labels + a real category filter + search combine) — the only test edit | v2.13 Expenses follow-up (2026-11-22) | Owner request: "the first card 'Expenses' is not properly aligned… change the filter, when the button clicked, you can filter the category, member, and date range… Make the each expenses have 3 column. icon | Information Value | Price & how it split" | Owner request (UX) |
 | D52 | **Settlement purpose + pairwise who-owes-whom (v2-14-1):** `settlements.expense_id`/`note` are pure metadata — the §6.4 net formula and every RLS policy are untouched (the linked expense is validated by the existing BEFORE INSERT/UPDATE guard, redefined in place); the pairwise views are display-layer only, computed client-side from rows the page already loads — the authoritative nets still come from `member_balances` exactly as before. The pairwise allocation solves each expense as a transportation problem (shares × payments) with the §6.5 greedy matcher, dropping the self-diagonal cell — the invariant "Σ pairwise cells reconstruct paid − owed exactly" is property-proven (2 × 500 random datasets) and pinned on the §6.6/§6.6b datasets. General (unlinked) payments are deliberately NOT attributed to specific expenses for the per-expense prefill (only payments that explicitly named the expense reduce its option); the prefill is additionally capped at the pair's total remaining debt, so the two numbers can never contradict | v2-14-1 (2026-12-04) | Owner report: the three Balances-page confusions; "kindly check first if the app already have this function… If not, you can fix and improve it" | Owner request (UX/data) |
 | D53 | **The v2-14-2 fix pair: conditional purpose columns + per-expense outstanding (v2-14-2):** the settlements insert sends `expense_id`/`note` ONLY when set — PostgREST validates every named column against the schema cache, so `expense_id: null` on a database without the v2-14-1 migration rejected the whole insert (the owner's 400); plain payments therefore record on ANY schema, and a purpose-linked insert that still fails surfaces the actual fix (apply the migration / `supabase db push`) instead of the raw PGRST204. The expenses-list "Record payment" button shows exactly when `expenseOutstandingForMember` > 0: the expense's pairwise allocation minus payments RECORDED AGAINST THAT EXACT EXPENSE, clamped at zero — general (unlinked) payments deliberately do not clear a specific expense's button (the same non-attribution policy as the "What's it for?" options, D52), the payer's own expense never shows a button (self-diagonal cancels), and the hand-off goes to the existing `/balances?expense=<id>` prefill rather than a new dialog — one recording flow, two entry points. The button sits as a SIBLING of the row link (a button inside the anchor is invalid interactive nesting); the trip's settlements ride along with the expenses tab under a new `settlements` snapshot kind (the same FR-PWA-03 contract, so the button's truth survives offline) | v2-14-2 (2026-12-04) | Owner report: "i found a bug … Could not find the 'expense_id' column … 400 (Bad Request); create a record button on each expenses that not yet paid; make the list per line on the balance modal not in one to make it readable" | Owner report (bug + UX) |
+| D54 | **The v2-14-11 answer — improve, don't remove, but fix the geometry the button lived in:** the per-row payment entry stays (it was the owner's own v2-14-2 ask; removal buries the flow two navigations deep) but is reborn as a compact soft-tinted "Pay ₱X" chip (h-7, 11-px semibold tabular, banknote icon, bg-primary/10 — the D51 token pairing) on a trailing line right-aligned under the amount column, carrying the exact outstanding amount (the number the dialog prefills) instead of 141 px of outlined chrome; same href hand-off, attribution (D53) and offline truth, sibling placement, aria-name "Record payment for <title> — pay ₱X". The measurement that reframed the whole complaint: the expenses page root was still the v2-14-9 bare single-column grid, and the REBUILT v2-14-10 tree measured docScrollW = 473 on a 390-px phone — the page had a sideways scroll all along and the record buttons were half off-screen, so the "not appealing" verdict was as much the blowout as the button's weight; grid-cols-1 (minmax(0,1fr)) now covers the root + the filter sheet's single-column grids, and the row's middle column grew from 97–108 px truncated to 177–187 px whole. The same delivery converts the expense-detail "Pay your share" to the v2-13-3 plain-Button pattern (was the last as-child + NuxtLink anchor in that header — the anchor/button merge is what drifted in height on the owner's device); the e2e assertion follows the element (link role → button role), the v2-14-2 href-locator spec untouched | v2-14-11 (2026-12-06) | Owner report: "the 'Record Payment' button in the list is not Visually Appealing to my eyes, what is the best solution … remove … or improve the button to make it aesthetic UI/UX? 2. the 'Pay your share' button inside the Expenses Details is not same height with the other button like the edit and delete" | Owner report (UX) |
 
 ---
 
