@@ -30,8 +30,40 @@
  * "possibly outdated"); add/edit item while offline is queued and shows
  * instantly as a pending item (§10.2). Destructive and atomic actions
  * (delete, reorder, add/remove day) need a connection and say so.
+ *
+ * v2-14-5 (owner request, five fixes):
+ *   1. Day labels follow the card's POSITION, not the stored day_index —
+ *      removing a day leaves a gap in day_index (the sync trigger only
+ *      renumbers on trip-date edits), and the owner expects the old Day 2
+ *      to become Day 1.
+ *   2. Item numbers follow the full itinerary order (day, then sort), the
+ *      same order the map numbers its pins — the old source (index in the
+ *      globally (sort_order, id)-sorted list) interleaved days and made
+ *      the numbers jump around whenever an item was added.
+ *   3. Every icon on this page is a stroked line icon now (24×24 viewBox,
+ *      lucide-style), the same family the expenses page uses — the emoji
+ *      set (category, clock, pin, pencil, trash) is gone; shared
+ *      categories reuse the expenses paths exactly, and the two link
+ *      pills are text-only chips (the expenses row action is text-only
+ *      too — see the pills' template note).
+ *   4. "Open booking" and "Open in Maps" sit side by side in ONE row.
+ *   5. The add-item dialog has no Day select — the day is the card you
+ *      opened it from (the edit dialog keeps the item's day, also fixed).
+ *
+ * v2-14-9 (owner report): the two link pills STILL wrapped on real
+ * phones — squeezed between the number circle and the two action-button
+ * columns, the content column can measure under the pills' combined
+ * width (text zoom / narrow devices), and the v2-14-5 flex-wrap then
+ * stacked them. The item card is a two-band layout now: the facts row
+ * (number · title/time/place/description · action buttons) is followed
+ * by a FULL-CARD-WIDTH footer band holding the pills and the "edited
+ * by" line (both indented to the content column, pl-10), so the two
+ * pills share one line by construction — nowrap, with the labels'
+ * truncation as an ultra-narrow last resort. The owner-approved fact
+ * ORDER (D45) is unchanged: Title, Time, Location, Description, Open
+ * booking, Open in Maps, Edited by.
  */
-import { buildGeoLinks, categoryIcon, dayLabel, formatDateShort, formatTimeRange } from '~/lib/itinerary'
+import { buildGeoLinks, categoryIconPaths, categoryLabel, dayLabel, formatDateShort, formatTimeRange } from '~/lib/itinerary'
 import { TOUR_EVENT } from '~/lib/tour'
 import type { ItineraryDay, ItemWithEditor } from '~/types/database.types'
 import type { MergedItem } from '~/lib/offline'
@@ -140,9 +172,58 @@ function isExtraDay(day: ItineraryDay): boolean {
   return !!trip.value && day.date > trip.value.end_date
 }
 
+// ── v2-14-5 fix 1: day labels by position, not stored day_index ──────
+// removeDay is a direct itinerary_days delete; the trips-sync trigger
+// that renumbers day_index only fires on trip inserts/updates, so the
+// stored index keeps a gap after a delete. Days load ordered by
+// day_index, so the position is always the contiguous rank the owner
+// sees: deleting Day 1 really does turn the old Day 2 into Day 1.
+function dayPosition(day: ItineraryDay): number {
+  return days.value.findIndex((d) => d.id === day.id)
+}
+
 function dayItems(dayId: string): MergedItem[] {
   return items.value.filter((i) => i.day_id === dayId)
 }
+
+// ── v2-14-5 fix 2: item numbers in full itinerary order ──────────────
+// The old circle number was `items.indexOf(item) + 1`, and `items` loads
+// globally ordered by (sort_order, id) — sort_order is per-day, so the
+// list interleaves days and the numbers rumbled whenever anything was
+// added. Numbers now follow (day_index, sort_order, id) — the exact
+// order the map numbers its pins, so a row and its pin always agree.
+const itemNumbers = computed<Map<string, number>>(() => {
+  const dayOrder = new Map(days.value.map((d) => [d.id, d.day_index]))
+  const ordered = [...items.value].sort((a, b) => {
+    const da = dayOrder.get(a.day_id) ?? 0
+    const db = dayOrder.get(b.day_id) ?? 0
+    if (da !== db) return da - db
+    if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order
+    // Same tie-break as the map page (§8: no created_at column on
+    // itinerary_items — sorting by it would crash on real rows).
+    return a.id.localeCompare(b.id)
+  })
+  return new Map(ordered.map((item, i) => [item.id, i + 1]))
+})
+
+function itemNumber(item: MergedItem): number {
+  return itemNumbers.value.get(item.id) ?? 0
+}
+
+// ── v2-14-5 fix 3: the page's line icons (lucide-style, 24×24 viewBox,
+// stroked — the expenses page's icon family). The category paths come
+// from ~/lib/itinerary so they stay unit-tested; these row/controls
+// glyphs are page-local, like the expenses page's search/filter icons. ─
+const ICON_CLOCK = ['M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20', 'M12 6v6l4 2']
+const ICON_PIN = ['M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z', 'M12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z']
+const ICON_PENCIL = ['M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3Z']
+const ICON_TRASH = [
+  'M3 6h18',
+  'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6',
+  'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2',
+  'M10 11v6',
+  'M14 11v6',
+]
 
 // ── Day filter (v2.13-2, owner request) ──────────────────────────
 // One scrollable clip line of pills — "All" + one per itinerary day
@@ -289,7 +370,7 @@ useRealtimeTables(
         :aria-pressed="activeDayFilter === day.id"
         @click="activeDayFilter = day.id"
       >
-        {{ dayLabel(day.day_index) }}
+        {{ dayLabel(dayPosition(day)) }}
       </Button>
     </div>
 
@@ -317,7 +398,7 @@ useRealtimeTables(
       >
         <header class="bg-foreground/[0.03] dark:bg-foreground/[0.06] flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
           <div>
-            <h3 class="font-semibold">{{ dayLabel(day.day_index) }}</h3>
+            <h3 class="font-semibold">{{ dayLabel(dayPosition(day)) }}</h3>
             <p class="text-muted-foreground text-xs">
               {{ formatDateShort(day.date) }}
               <span v-if="isExtraDay(day)" class="ml-1">· extra day</span>
@@ -330,7 +411,7 @@ useRealtimeTables(
               size="sm"
               variant="outline"
               class="text-destructive"
-              :aria-label="`Remove empty ${dayLabel(day.day_index)}`"
+              :aria-label="`Remove empty ${dayLabel(dayPosition(day))}`"
               @click="onRemoveDay(day)"
             >
               Remove day
@@ -342,20 +423,46 @@ useRealtimeTables(
           <li
             v-for="item in dayItems(day.id)"
             :key="item.id"
-            class="flex gap-3 px-4 py-3"
+            class="px-4 py-3"
             :data-item-title="item.title"
           >
+            <!-- v2-14-9: two-band item card — this first band is the facts
+                 row (number circle · content column · action buttons);
+                 the link pills and "edited by" moved to a full-width footer
+                 band below so the pills can never wrap. -->
+            <div class="flex gap-3">
             <span
               class="bg-primary/10 text-primary ring-primary/15 shadow-[inset_0_1px_0_0_var(--glass-highlight)] mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-bold ring-1"
               aria-hidden="true"
+              data-testid="item-number"
             >
-              {{ items.indexOf(item) + 1 }}
+              {{ itemNumber(item) }}
             </span>
             <div class="min-w-0 flex-1">
               <!-- v2.10-3 (D45): one line per fact, owner's order. -->
-              <!-- 1 · Title -->
+              <!-- 1 · Title (v2-14-5: the category icon is the expenses
+                   page's line-icon family; uncategorized items show none —
+                   FR-ITN-11 keeps the icon optional). -->
               <p class="font-medium leading-snug break-words line-clamp-3">
-                <span aria-hidden="true">{{ categoryIcon(item.category) }}</span>
+                <span
+                  v-if="item.category"
+                  class="text-primary mr-1 inline-flex shrink-0 items-center align-[-2px]"
+                  role="img"
+                  :aria-label="categoryLabel(item.category)"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                    class="size-4"
+                  >
+                    <path v-for="(d, i) in categoryIconPaths(item.category)" :key="i" :d="d" />
+                  </svg>
+                </span>
                 {{ item.title }}
                 <Badge
                   v-if="item.pendingSync"
@@ -370,7 +477,18 @@ useRealtimeTables(
                 v-if="formatTimeRange(item.start_time, item.end_time)"
                 class="text-muted-foreground mt-1 break-words text-xs line-clamp-3"
               >
-                <span aria-hidden="true">🕒</span>
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                  class="mr-1 inline size-3.5 shrink-0 align-[-2px]"
+                >
+                  <path v-for="(d, i) in ICON_CLOCK" :key="i" :d="d" />
+                </svg>
                 {{ formatTimeRange(item.start_time, item.end_time) }}
               </p>
               <!-- 3 · Location -->
@@ -378,7 +496,19 @@ useRealtimeTables(
                 v-if="item.place_name"
                 class="text-muted-foreground mt-0.5 break-words text-xs line-clamp-3"
               >
-                <span aria-hidden="true">📍</span> {{ item.place_name }}
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                  class="mr-1 inline size-3.5 shrink-0 align-[-2px]"
+                >
+                  <path v-for="(d, i) in ICON_PIN" :key="i" :d="d" />
+                </svg>
+                {{ item.place_name }}
               </p>
               <!-- 4 · Description -->
               <p
@@ -386,38 +516,6 @@ useRealtimeTables(
                 class="text-muted-foreground mt-1 break-words text-sm leading-snug line-clamp-3"
               >
                 {{ item.description }}
-              </p>
-              <!-- 5 · Open booking (FR-ITN-11) — resting glass (no
-                   backdrop-filter): see the v2-13-3 header note. -->
-              <a
-                v-if="item.external_url"
-                :href="item.external_url"
-                target="_blank"
-                rel="noopener"
-                class="text-primary border-primary/30 bg-primary/10 hover:bg-primary/15 shadow-[inset_0_1px_0_0_var(--glass-highlight)] mt-1.5 flex w-fit max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium"
-              >
-                <span aria-hidden="true">🎟️</span>
-                <span class="truncate">Open booking</span>
-              </a>
-              <!-- 6 · Open in Maps (FR-ITN-09) — resting glass (no
-                   backdrop-filter): see the v2-13-3 header note. -->
-              <a
-                v-if="mapsLink(item)"
-                :href="mapsLink(item)"
-                target="_blank"
-                rel="noopener"
-                class="text-primary border-primary/30 bg-primary/10 hover:bg-primary/15 shadow-[inset_0_1px_0_0_var(--glass-highlight)] mt-1.5 flex w-fit max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium"
-              >
-                <span aria-hidden="true">🗺️</span>
-                <span class="truncate">Open in Maps</span>
-              </a>
-              <!-- 7 · Edited by (FR-ITN-06) -->
-              <p
-                v-if="item.updated_by_name"
-                class="text-muted-foreground/80 mt-2 break-words text-[11px] line-clamp-3"
-                title="FR-ITN-06"
-              >
-                edited by {{ item.updated_by_name }}
               </p>
             </div>
             <div v-if="!isArchived" class="flex flex-col gap-1">
@@ -449,7 +547,18 @@ useRealtimeTables(
                   :aria-label="`Edit ${item.title}`"
                   @click="openEdit(item)"
                 >
-                  ✏️
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                    class="size-3.5"
+                  >
+                    <path v-for="(d, i) in ICON_PENCIL" :key="i" :d="d" />
+                  </svg>
                 </Button>
                 <Button
                   size="sm"
@@ -458,10 +567,63 @@ useRealtimeTables(
                   :aria-label="`Delete ${item.title}`"
                   @click="deleteTarget = item"
                 >
-                  🗑
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                    class="size-3.5"
+                  >
+                    <path v-for="(d, i) in ICON_TRASH" :key="i" :d="d" />
+                  </svg>
                 </Button>
               </div>
             </div>
+            </div>
+            <!-- 5 + 6 · Open booking / Open in Maps — v2-14-5 put the two
+                 pills in one row; v2-14-9 moves that row OUT of the
+                 flanked content column into a full-card-width footer band
+                 (the column measured under the pills' combined width on
+                 real phones, so the v2-14-5 flex-wrap stacked them again).
+                 nowrap + the full width guarantee ONE line; the labels'
+                 own truncation only fires on ultra-narrow screens. The
+                 pills stay text-only compact chips (the line icons live
+                 in the facts and the category glyph). Resting glass (no
+                 backdrop-filter): see the v2-13-3 header note. -->
+            <div
+              v-if="item.external_url || mapsLink(item)"
+              class="mt-1.5 flex flex-nowrap items-center gap-1.5 pl-10"
+            >
+              <a
+                v-if="item.external_url"
+                :href="item.external_url"
+                target="_blank"
+                rel="noopener"
+                class="text-primary border-primary/30 bg-primary/10 hover:bg-primary/15 shadow-[inset_0_1px_0_0_var(--glass-highlight)] flex w-fit max-w-full min-w-0 items-center rounded-full border px-2 py-1 text-[11px] font-medium"
+              >
+                <span class="truncate">Open booking</span>
+              </a>
+              <a
+                v-if="mapsLink(item)"
+                :href="mapsLink(item)"
+                target="_blank"
+                rel="noopener"
+                class="text-primary border-primary/30 bg-primary/10 hover:bg-primary/15 shadow-[inset_0_1px_0_0_var(--glass-highlight)] flex w-fit max-w-full min-w-0 items-center rounded-full border px-2 py-1 text-[11px] font-medium"
+              >
+                <span class="truncate">Open in Maps</span>
+              </a>
+            </div>
+            <!-- 7 · Edited by (FR-ITN-06) — same footer band, same indent. -->
+            <p
+              v-if="item.updated_by_name"
+              class="text-muted-foreground/80 mt-2 break-words pl-10 text-[11px] line-clamp-3"
+              title="FR-ITN-06"
+            >
+              edited by {{ item.updated_by_name }}
+            </p>
           </li>
         </ol>
 
@@ -481,9 +643,11 @@ useRealtimeTables(
             last save wins.
           </DialogDescription>
         </DialogHeader>
+        <!-- v2-14-5: no :days prop — the form has no Day select; the day
+             comes from the card that opened it (or the item's own day
+             when editing). -->
         <ItineraryItemForm
           :key="editing?.id ?? formDayId"
-          :days="days"
           :item="editing"
           :initial-day-id="formDayId"
           @save="onSave"

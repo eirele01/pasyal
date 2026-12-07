@@ -11,12 +11,29 @@
  * Android and desktop show "Install app" (the browser's native prompt,
  * with the guided sheet as the fallback). See decision D32 in
  * project-state.md.
+ *
+ * v2-14-8 (owner request): the Appearance card — System / Light / Dark.
+ * The choice is a device preference remembered in localStorage
+ * (useThemePreference); the color-mode plugin resolves it onto the
+ * `.dark` class app-wide, instantly and without a reload.
  */
+import type { ThemePreference } from '~/lib/theme'
+
 definePageMeta({ middleware: 'auth' })
 
 useSeoMeta({ title: 'Settings' })
 
 const { demoOn, setDemo } = useDemoMode()
+
+// v2-14-8: theme appearance (System / Light / Dark). The plugin watches
+// this state, so setTheme applies the class app-wide immediately.
+const { preference, setTheme } = useThemePreference()
+
+const themeOptions: { value: ThemePreference; label: string }[] = [
+  { value: 'system', label: 'System' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+]
 
 // Onboarding tour replay: queues it, then /trips picks it up.
 const { markPending: queueTour } = useTour()
@@ -152,8 +169,40 @@ const guideSteps = computed(() => {
   <section class="mx-auto w-full max-w-3xl px-4 pt-8 pb-16" aria-label="Settings">
     <h1 class="text-2xl font-bold tracking-tight">Settings</h1>
     <p class="text-muted-foreground mt-1 text-sm">
-      Device preferences, the install entry and the guided tour.
+      Theme, device preferences, the install entry and the guided tour.
     </p>
+
+    <!-- ── Appearance (v2-14-8) ─────────────────────────────────────── -->
+    <Card class="mt-6">
+      <CardHeader>
+        <CardTitle class="text-base">Appearance</CardTitle>
+        <CardDescription>
+          Choose how Pasyal looks. System follows your device's appearance setting and
+          switches with it; Light and Dark stay fixed on this device.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <!-- Exclusive pill row — same conventions as the map/itinerary day
+             filters: role=group + aria-pressed, filled pill for the active
+             choice, outline for the rest. -->
+        <div
+          class="grid grid-cols-3 gap-2"
+          role="group"
+          aria-label="App theme appearance"
+        >
+          <Button
+            v-for="option in themeOptions"
+            :key="option.value"
+            :variant="preference === option.value ? 'default' : 'outline'"
+            :aria-pressed="preference === option.value"
+            :data-testid="`theme-option-${option.value}`"
+            @click="setTheme(option.value)"
+          >
+            {{ option.label }}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
 
     <!-- ── Onboarding tour replay ────────────────────────────────── -->
     <Card class="mt-6">

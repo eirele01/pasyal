@@ -332,8 +332,185 @@ async function mockTripDetail(route: Route) {
   await mockSupabase(route)
 }
 
+// ── v2-14-1: the FULL §6.6 dataset (four expenses) + stateful settlements ─
+// The balances pairwise views derive from expenses + settlements, so the
+// direction tests need all four dataset expenses; the shared one-expense
+// fixture above stays untouched so the summary/CSV tests keep their totals.
+
+const E11 = '00000000-0000-4000-8000-0000000000e11'
+const E12 = '00000000-0000-4000-8000-0000000000e12'
+const E13 = '00000000-0000-4000-8000-0000000000e13'
+const E14 = '00000000-0000-4000-8000-0000000000e14'
+
+function mockDatasetExpense(
+  id: string,
+  title: string,
+  category: string,
+  date: string,
+  payerId: string,
+  payerRowId: string,
+  splitRowPrefix: string,
+  totalMinor: number,
+  perShareMinor: number,
+  participants: string[],
+) {
+  return {
+    id,
+    trip_id: TRIP_ID,
+    title,
+    category,
+    expense_date: date,
+    currency: 'PHP',
+    amount_minor: totalMinor,
+    fx_rate: '1',
+    fx_rate_date: date,
+    fx_source: 'manual',
+    base_amount_minor: totalMinor,
+    split_type: 'equal',
+    note: null,
+    receipt_path: null,
+    created_by: OWNER_ID,
+    created_at: `${date}T12:00:00Z`,
+    updated_at: `${date}T12:00:00Z`,
+    deleted_at: null,
+    expense_payers: [
+      { id: payerRowId, expense_id: id, member_id: payerId, amount_minor: totalMinor },
+    ],
+    expense_splits: participants.map((memberId, index) => ({
+      id: `00000000-0000-4000-8000-0000000000${splitRowPrefix}${index}`,
+      expense_id: id,
+      member_id: memberId,
+      owed_base_minor: perShareMinor,
+      weight_or_percent_or_exact: null,
+    })),
+  }
+}
+
+const mockExpensesFull = [
+  // The shared fixture's hotel row verbatim (Ana pays ₱24,000, all 5).
+  mockDatasetExpense(E11, 'Tokyo hotel', 'lodging', '2026-03-01', M.ana, '00000000-0000-4000-8000-0000000000e21', 'e3', 2400000, 480000, [M.ana, M.ben, M.carla, M.dan, M.ella]),
+  // Shinjuku dinner: Ben pays ₱6,000, four sharers (§6.6 #2).
+  mockDatasetExpense(E12, 'Shinjuku dinner', 'food', '2026-03-02', M.ben, '00000000-0000-4000-8000-0000000000e22', 'e4', 600000, 150000, [M.ana, M.ben, M.carla, M.dan]),
+  // Train to Kyoto: Carla pays ₱16,000, all 5 (§6.6 #3).
+  mockDatasetExpense(E13, 'Train to Kyoto', 'transport', '2026-03-03', M.carla, '00000000-0000-4000-8000-0000000000e23', 'e5', 1600000, 320000, [M.ana, M.ben, M.carla, M.dan, M.ella]),
+  // Airport taxi: Dan pays ₱2,500, all 5 (§6.6 #4).
+  mockDatasetExpense(E14, 'Airport taxi', 'transport', '2026-03-04', M.dan, '00000000-0000-4000-8000-0000000000e24', 'e6', 250000, 50000, [M.ana, M.ben, M.carla, M.dan, M.ella]),
+]
+
+/** Stateful: payments POSTed through the dialog are captured and listed. */
+const mockSettlements: Record<string, unknown>[] = []
+const postedSettlements: Record<string, unknown>[] = []
+// v2-14-4: unique row ids across (multi-row) POSTs, so the payments list
+// never renders duplicate keys.
+let postedRowSeq = 0
+
+async function mockTripDetailFull(route: Route) {
+  const url = route.request().url()
+
+  if (url.includes('/rest/v1/expenses')) {
+    // PostgREST semantics: honour the id filter so .maybeSingle() finds
+    // exactly one row on the expense detail page.
+    let rows: Record<string, unknown>[] = mockExpensesFull as unknown as Record<string, unknown>[]
+    const idFilter = url.match(/[?&]id=eq\.([^&]+)/)
+    if (idFilter) {
+      rows = rows.filter((e) => e.id === idFilter[1])
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) })
+    return
+  }
+  if (url.includes('/rest/v1/settlements')) {
+    if (route.request().method() === 'POST') {
+      // v2-14-4: the record dialog now inserts an ARRAY — one row per
+      // selected expense. Keep single-object bodies working too.
+      const body = route.request().postDataJSON() as Record<string, unknown> | Record<string, unknown>[]
+      const bodies = Array.isArray(body) ? body : [body]
+      postedSettlements.push(...bodies)
+      const rows = bodies.map((b, i) => ({
+        id: `00000000-0000-4000-8000-0000000000${(0xc1 + postedRowSeq + i).toString(16).padStart(2, '0')}`,
+        trip_id: TRIP_ID,
+        from_member_id: b.from_member_id,
+        to_member_id: b.to_member_id,
+        amount_base_minor: b.amount_base_minor,
+        status: 'recorded',
+        created_at: '2026-03-05T00:00:00Z',
+        confirmed_at: null,
+        expense_id: b.expense_id ?? null,
+        note: b.note ?? null,
+      }))
+      postedRowSeq += bodies.length
+      mockSettlements.push(...rows)
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify(Array.isArray(body) ? rows : rows[0]),
+      })
+      return
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockSettlements) })
+    return
+  }
+  await mockTripDetail(route)
+}
+
+// ── v2-14-9: long-field variant of the full dataset ────────────────────
+// The balances grid-blowout reproducer: a long display name or expense
+// title pushes an implicit auto grid track past the phone screen (grid
+// items carry min-width:auto), so the drill-down modal's rows and Record
+// buttons landed off-screen to the right. Two members get long names and
+// the two big expenses get long titles; everything else is the §6.6
+// dataset verbatim, and the base arrays are never mutated.
+const LONG_NAME_ANA = 'Maximilianus Dela Cruz Vásquez'
+const LONG_NAME_BEN = 'Constantinopolitanopolitanus Reyes'
+const LONG_TITLE_HOTEL = 'Round-trip airport transfer van rental with tolls and gratuity'
+const LONG_TITLE_TRAIN = 'Shinkansen reserved seats and the luggage forwarding service upgrade'
+
+async function mockTripDetailLong(route: Route) {
+  const url = route.request().url()
+  if (url.includes('/rest/v1/trip_members')) {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(
+        mockMembers.map((m: { id: string; display_name: string; [k: string]: unknown }) => ({
+          ...m,
+          display_name:
+            m.id === M.ana ? LONG_NAME_ANA : m.id === M.ben ? LONG_NAME_BEN : m.display_name,
+        })),
+      ),
+    })
+    return
+  }
+  if (url.includes('/rpc/member_balances')) {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(
+        mockBalances.map((b: { member_id: string; display_name: string; [k: string]: unknown }) => ({
+          ...b,
+          display_name:
+            b.member_id === M.ana ? LONG_NAME_ANA : b.member_id === M.ben ? LONG_NAME_BEN : b.display_name,
+        })),
+      ),
+    })
+    return
+  }
+  if (url.includes('/rest/v1/expenses')) {
+    const rows = (mockExpensesFull as unknown as Record<string, unknown>[]).map((e) => ({
+      ...e,
+      title: e.id === E11 ? LONG_TITLE_HOTEL : e.id === E13 ? LONG_TITLE_TRAIN : e.title,
+    }))
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) })
+    return
+  }
+  await mockTripDetailFull(route)
+}
+
 /** Signs in and installs the full trip-detail mocks (M2 screens). */
-async function signInWithTrip(page: import('@playwright/test').Page, path: string) {
+async function signInWithTrip(
+  page: import('@playwright/test').Page,
+  path: string,
+  handler: (route: Route) => Promise<void> = mockTripDetail,
+) {
   await page.route('**/*', mockSupabase)
   await page.goto('/auth/signin')
   await expect(page.locator('header nav')).toBeVisible()
@@ -343,7 +520,7 @@ async function signInWithTrip(page: import('@playwright/test').Page, path: strin
   await expect(page).toHaveURL(/\/trips$/)
 
   await page.unroute('**/*')
-  await page.route('**/*', mockTripDetail)
+  await page.route('**/*', handler)
   await page.goto(path)
 }
 
@@ -479,22 +656,492 @@ test('the split preview shows the §6.6c rounding variant exactly (FR-EXP-12)', 
   await expect(page.locator('li', { hasText: 'Carla' }).filter({ hasText: '₱333.33' })).toBeVisible()
 })
 
-test('the balances tab shows nets and the §6.6 settle-up list (UI-09, FR-SET-01/02)', async ({
-  page,
-}) => {
+test('the balances tab shows nets per member (UI-09, FR-SET-01)', async ({ page }) => {
   await signInWithTrip(page, `/trips/${TRIP_ID}/balances`)
 
   // FR-SET-01: net balances per member.
   await expect(page.getByText('+₱14,000.00')).toBeVisible()
   await expect(page.getByText('−₱8,500.00').first()).toBeVisible()
-
-  // FR-SET-02: the exact §6.6 simplified settlement list.
-  await expect(page.getByText('Ella pays Ana')).toBeVisible()
-  await expect(page.getByText('Dan pays Ana')).toBeVisible()
-  await expect(page.getByText('Dan pays Carla')).toBeVisible()
-  await expect(page.getByText('Ben pays Carla')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Record a payment' })).toBeVisible()
   await expect(page.getByText(/sum to zero/)).toBeVisible()
+
+  // v2-14-3: the Settle-up card is gone (owner-requested) — one recording
+  // surface (the Net balances modal + the expenses list buttons) instead
+  // of two whose numbers disagreed. The generic FR-SET-03 entry moved to
+  // the always-rendered Payments card, which carries the history.
+  await expect(page.getByText('Settle up', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('fewest practical payments')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Record a payment' })).toBeVisible()
+  await expect(page.getByText('No payments recorded yet.')).toBeVisible()
+})
+
+// ── v2-14-1: pairwise direction + payment purpose ─────────────────────
+
+test('the balances tab shows who owes whom, not just nets (v2-14-1)', async ({ page }) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  await signInWithTrip(page, `/trips/${TRIP_ID}/balances`, mockTripDetailFull)
+
+  // Gross anti-netting subtitle: Ben owes ₱8,500 in total (hotel, train,
+  // taxi) AND is still owed ₱4,500 for the dinner he paid — the net
+  // −₱4,000 alone never showed either direction.
+  await expect(page.getByText('owes ₱8,500.00 · gets back ₱4,500.00')).toBeVisible()
+
+  // The drill-down opens with the direction in plain language.
+  await page.getByRole('button', { name: /Ben/ }).click()
+  await expect(page.getByText('Ben owes ₱4,000.00')).toBeVisible()
+
+  // "Who Ben owes" — largest first, naming the expense each debt came from
+  // (v2-14-2: the expense breakdown is one expense per line — title left,
+  // amount right — instead of one joined line).
+  await expect(page.getByText('Who Ben owes')).toBeVisible()
+  const owesAna = page.locator('li', { hasText: 'Ana' }).filter({ hasText: '₱4,800.00' })
+  await expect(owesAna).toContainText('Tokyo hotel')
+  await expect(owesAna.getByRole('listitem').filter({ hasText: 'Tokyo hotel' })).toContainText('₱4,800.00')
+
+  // "Who owes Ben" — the direction the old flat line list never showed.
+  await expect(page.getByText('Who owes Ben')).toBeVisible()
+  const owedByDan = page.locator('li', { hasText: 'Dan' }).filter({ hasText: '₱1,500.00' })
+  await expect(owedByDan).toContainText('Shinjuku dinner')
+  await expect(owedByDan.getByRole('listitem').filter({ hasText: 'Shinjuku dinner' })).toContainText('₱1,500.00')
+})
+
+test('the balance drill-down fits a phone screen with no sideways scroll (v2-14-9)', async ({
+  page,
+}) => {
+  // The owner's report: the "Members Balance" modal table overlapped the
+  // screen — everything right of the fold (the other info, the Record
+  // buttons) needed a swipe to the right. Root cause: the modal's (and
+  // the page's) single-column grids sized their implicit auto track to
+  // the rows' MAX-CONTENT — the classic grid blowout (grid items carry
+  // min-width:auto), measured at 682 px of track inside a 318 px sheet
+  // with long titles, and 396 px on the page behind. v2-14-9 declares
+  // grid-cols-1 (minmax(0,1fr)) on every single-column grid on the
+  // page, so each track is exactly its container and the rows' own
+  // min-w-0/truncate/shrink-0 rules do the fitting. This spec reproduces
+  // the blowout with deliberately long names and titles at phone width.
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  await page.setViewportSize({ width: 360, height: 740 })
+  await signInWithTrip(page, `/trips/${TRIP_ID}/balances`, mockTripDetailLong)
+
+  // The page itself fits the 360 px screen (the old page-level grid
+  // pushed it 36 px wider).
+  const pageFit = await page.evaluate(() => ({
+    docScrollW: document.documentElement.scrollWidth,
+    innerW: window.innerWidth,
+  }))
+  expect(pageFit.docScrollW).toBe(pageFit.innerW)
+
+  // Open the first member's drill-down — the owner's "Members Balance"
+  // modal, with the long names and long expense titles inside.
+  await page.getByRole('button', { name: /Maximilianus/ }).first().click()
+  const drill = page.getByRole('dialog')
+  await expect(drill).toBeVisible()
+  await expect(drill.getByRole('button', { name: 'Record', exact: true }).first()).toBeVisible()
+  await expect(drill.getByText('Round-trip airport transfer van rental with tolls').first()).toBeVisible()
+
+  const fit = await page.evaluate(() => {
+    const innerW = window.innerWidth
+    const dialog = document.querySelector('[role="dialog"]')
+    if (!dialog) return { innerW, docScrollW: 0, dialogScrollW: 0, dialogClientW: 0, offscreen: ['no dialog'] }
+    const offscreen = Array.from(dialog.querySelectorAll('button, a, input, select'))
+      .filter((el) => el.getBoundingClientRect().right > innerW + 1)
+      .map((el) => (el.textContent || '').trim().slice(0, 24))
+    return {
+      innerW,
+      docScrollW: document.documentElement.scrollWidth,
+      dialogScrollW: dialog.scrollWidth,
+      dialogClientW: dialog.clientWidth,
+      offscreen,
+    }
+  })
+  // The sheet carries no horizontal scrollbar...
+  expect(fit.dialogScrollW).toBe(fit.dialogClientW)
+  // ...every control inside it (the Record buttons included) is fully
+  // on-screen...
+  expect(fit.offscreen).toEqual([])
+  // ...and the page behind never grew a sideways scroll either.
+  expect(fit.docScrollW).toBe(fit.innerW)
+})
+
+test('recording a payment can name the expense and add a note (v2-14-1)', async ({ page }) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  await signInWithTrip(page, `/trips/${TRIP_ID}/balances`, mockTripDetailFull)
+
+  await page.getByRole('button', { name: 'Record a payment' }).click()
+  await page.getByLabel('From').selectOption({ label: 'Ella' })
+  await page.getByLabel('To').selectOption({ label: 'Ana' })
+
+  // The dialog offers exactly what is still owed per expense between them
+  // (v2-14-4: a REQUIRED multi-select dropdown; picking the expense
+  // totals the amount).
+  await page.getByTestId('expense-multi').click()
+  await page.getByTestId('expense-multi-option').filter({ hasText: 'Tokyo hotel' }).click()
+  await page.getByTestId('expense-multi').click()
+
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('4800.00')
+  await expect(page.getByTestId('expense-multi')).toContainText('Tokyo hotel — ₱4,800.00')
+  await expect(page.getByText('Ella owes Ana ₱4,800.00 in total right now.')).toBeVisible()
+
+  await page.getByLabel('Note (optional)').fill('GCash transfer')
+  await page.getByRole('button', { name: 'Record payment' }).click()
+
+  // The insert carries the purpose columns (v2-14-1).
+  expect(postedSettlements[0]?.expense_id).toBe(E11)
+  expect(postedSettlements[0]?.note).toBe('GCash transfer')
+  expect(postedSettlements[0]?.amount_base_minor).toBe(480000)
+
+  // The payments history now says what the payment was for.
+  const row = page.locator('div.rounded-lg.border, div.rounded-xl.border', { hasText: 'Ella paid Ana' }).filter({
+    hasText: '₱4,800.00',
+  })
+  await expect(row).toBeVisible()
+  await expect(row).toContainText('for Tokyo hotel · GCash transfer')
+
+  // v2-14-2 regression (the owner's 400): a payment with NO purpose must
+  // not send the purpose columns AT ALL — sending nulls made PostgREST
+  // reject the whole insert on any database without the v2-14-1 columns.
+  // v2-14-7: the no-purpose insert is no longer reachable from the dialog
+  // — Ella and Ben have NOTHING outstanding between them, and a payment
+  // recorded there is exactly what minted the owner's phantom owes/owed
+  // records (see the dedicated v2-14-7 test below).
+  await page.getByRole('button', { name: 'Record a payment' }).click()
+  await page.getByLabel('From').selectOption({ label: 'Ella' })
+  await page.getByLabel('To').selectOption({ label: 'Ben' })
+  await expect(page.getByTestId('expense-multi')).toContainText('Nothing outstanding between them')
+  await page.getByLabel('Amount', { exact: true }).fill('100')
+  await page.getByRole('button', { name: 'Record payment' }).click()
+  // The submit is refused INLINE, in the dialog (v2-14-7) — no insert.
+  await expect(page.getByTestId('record-error')).toContainText(
+    'Nothing is outstanding between them',
+  )
+  await expect(page.getByRole('dialog')).toBeVisible()
+  expect(postedSettlements.length).toBe(1)
+  await page.getByRole('button', { name: 'Cancel' }).click()
+})
+
+test('the expense detail offers to pay only that expense (v2-14-1)', async ({ page }) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  await signInWithTrip(page, `/trips/${TRIP_ID}/expenses/${E12}`, mockTripDetailFull)
+
+  // Ana (the viewer) owes Ben for the dinner he paid — the entry point for
+  // "pay only this specific expense". v2-14-11: a plain Button (was an
+  // as-child anchor — same conversion Edit got in v2-13-3).
+  await page.getByRole('button', { name: 'Pay your share' }).click()
+  await expect(page).toHaveURL(new RegExp(`/trips/${TRIP_ID}/balances\\?expense=${E12}$`))
+
+  // The record dialog opens prefilled for that expense — v2-14-4: the
+  // expense comes SELECTED in the multi-select, the amount totalled.
+  await expect(page.getByLabel('From')).toHaveValue(M.ana)
+  await expect(page.getByLabel('To')).toHaveValue(M.ben)
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('1500.00')
+  await expect(page.locator('#settlement-expense')).toContainText(
+    'Shinjuku dinner — ₱1,500.00',
+  )
+})
+
+test('each expense not yet paid offers a record payment button (v2-14-2)', async ({ page }) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  await signInWithTrip(page, `/trips/${TRIP_ID}/expenses`, mockTripDetailFull)
+
+  // Ana (the viewer) still owes a share of the dinner, the train and the
+  // taxi — those rows grow a Record payment button. The hotel she paid
+  // herself has nothing left for HER to record.
+  const recordButtons = page.locator('a[href*="/balances?expense="]')
+  await expect(recordButtons).toHaveCount(3)
+  await expect(page.locator(`a[href="/trips/${TRIP_ID}/balances?expense=${E11}"]`)).toHaveCount(0)
+
+  // The button hands off to the record dialog prefilled for exactly that
+  // expense (the v2-14-1 "pay only this expense" prefill).
+  await page.locator(`a[href="/trips/${TRIP_ID}/balances?expense=${E12}"]`).click()
+  await expect(page).toHaveURL(new RegExp(`/trips/${TRIP_ID}/balances\\?expense=${E12}$`))
+  await expect(page.getByLabel('From')).toHaveValue(M.ana)
+  await expect(page.getByLabel('To')).toHaveValue(M.ben)
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('1500.00')
+})
+
+// ── v2-14-3: attribution + who may record ──────────────────────────────
+
+/** v2-14-3: the §6.6 trip, but the signed-in user is BEN, a regular
+ *  member — every other balances test covers the owner path. */
+async function mockTripDetailNonOwner(route: Route) {
+  const url = route.request().url()
+  if (url.includes('/rest/v1/trip_members')) {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(
+        mockMembers.map((m) =>
+          m.id === M.ana
+            ? { ...m, user_id: '00000000-0000-4000-8000-0000000000ff' }
+            : m.id === M.ben
+              ? { ...m, user_id: FAKE_USER_ID }
+              : m,
+        ),
+      ),
+    })
+    return
+  }
+  await mockTripDetailFull(route)
+}
+
+test('general payments are attributed — the drill-down matches the row total (v2-14-3)', async ({
+  page,
+}) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  // Ella recorded a general ₱2,400 payment to Ana and ₱500 to Dan (no
+  // expense links — exactly what the removed Settle-up card used to
+  // create). Before v2-14-3 those payments were invisible to every
+  // per-expense view: the modal kept listing expenses as unpaid.
+  mockSettlements.push(
+    {
+      id: '00000000-0000-4000-8000-0000000000c1',
+      trip_id: TRIP_ID,
+      from_member_id: M.ella,
+      to_member_id: M.ana,
+      amount_base_minor: 240000,
+      status: 'confirmed',
+      created_at: '2026-03-05T00:00:00Z',
+      confirmed_at: '2026-03-05T01:00:00Z',
+      expense_id: null,
+      note: null,
+    },
+    {
+      id: '00000000-0000-4000-8000-0000000000c2',
+      trip_id: TRIP_ID,
+      from_member_id: M.ella,
+      to_member_id: M.dan,
+      amount_base_minor: 50000,
+      status: 'confirmed',
+      created_at: '2026-03-05T00:00:00Z',
+      confirmed_at: '2026-03-05T01:00:00Z',
+      expense_id: null,
+      note: null,
+    },
+  )
+  await signInWithTrip(page, `/trips/${TRIP_ID}/balances`, mockTripDetailFull)
+
+  await page.getByRole('button', { name: 'Ella' }).click()
+  const drill = page.getByRole('dialog')
+  await expect(drill.getByText('Who Ella owes')).toBeVisible()
+
+  // The Ana row total is the remaining ₱2,400 — and the per-expense
+  // breakdown under it now says ₱2,400 too (it used to keep showing
+  // ₱4,800 — "already paid but still in the list", the owner's report).
+  const owesAna = drill.locator('li', { hasText: 'Ana' }).filter({ hasText: '₱2,400.00' })
+  await expect(owesAna).toBeVisible()
+  await expect(owesAna.getByRole('listitem').filter({ hasText: 'Tokyo hotel' })).toContainText('₱2,400.00')
+
+  // The taxi (₱500) was paid in full with a general payment — Dan's row
+  // is gone from "Who Ella owes" entirely instead of lingering.
+  await expect(drill.locator('li', { hasText: 'Dan' })).toHaveCount(0)
+
+  // The row's Record button prefills the attributed amount, and the
+  // "What's it for?" list offers only what is actually still owed — not
+  // the ₱4,800 that would double-count against the general payment.
+  // v2-14-4: the pair's expenses come PRESELECTED — recording settles
+  // them exactly; no manual picking needed.
+  await owesAna.getByRole('button', { name: 'Record', exact: true }).click()
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('2400.00')
+  await expect(
+    page.getByText('Ella owes Ana ₱2,400.00 in total right now.'),
+  ).toBeVisible()
+  await expect(page.getByTestId('expense-multi')).toContainText('Tokyo hotel — ₱2,400.00')
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('2400.00')
+})
+
+test('one payment can settle several expenses at once (v2-14-4)', async ({ page }) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  // Two expenses paid by ANA that Ben owes shares of — one pair, two
+  // outstanding expenses: the multi-select's whole point. A local fixture
+  // so every other balances test keeps the shared §6.6 dataset.
+  const expensesTwoAna = [
+    mockDatasetExpense(E11, 'Tokyo hotel', 'lodging', '2026-03-01', M.ana, '00000000-0000-4000-8000-0000000000e21', 'e3', 2400000, 480000, [M.ana, M.ben, M.carla, M.dan, M.ella]),
+    mockDatasetExpense(E13, 'Train to Kyoto', 'transport', '2026-03-03', M.ana, '00000000-0000-4000-8000-0000000000e23', 'e5', 1600000, 320000, [M.ana, M.ben, M.carla, M.dan, M.ella]),
+  ]
+  const handler = async (route: Route) => {
+    const url = route.request().url()
+    if (url.includes('/rest/v1/expenses') && !/[?&]id=eq\./.test(url)) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(expensesTwoAna),
+      })
+      return
+    }
+    await mockTripDetailFull(route)
+  }
+  await signInWithTrip(page, `/trips/${TRIP_ID}/balances`, handler)
+
+  await page.getByRole('button', { name: 'Record a payment' }).click()
+  await page.getByLabel('From').selectOption({ label: 'Ben' })
+  await page.getByLabel('To').selectOption({ label: 'Ana' })
+
+  // Required: a filled amount with NOTHING selected is refused — the
+  // owner's whole point was payments that leave the listed debts
+  // unsettled. (The amount must be filled for the browser's own
+  // required-field validation to let the submit through at all.)
+  await page.getByLabel('Amount', { exact: true }).fill('8000')
+  await page.getByRole('button', { name: 'Record payment' }).click()
+  // v2-14-7: the refusal renders INLINE in the dialog (it used to land in
+  // the page-level actionError behind the modal overlay, never seen).
+  await expect(page.getByTestId('record-error')).toContainText('Pick at least one expense')
+
+  // Select both — the amount totals them automatically.
+  await page.getByTestId('expense-multi').click()
+  await page.getByTestId('expense-multi-option').filter({ hasText: 'Tokyo hotel' }).click()
+  await page.getByTestId('expense-multi-option').filter({ hasText: 'Train to Kyoto' }).click()
+  await expect(page.getByTestId('expense-multi')).toContainText('2 expenses · ₱8,000.00')
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('8000.00')
+  await page.getByTestId('expense-multi').click()
+
+  await page.getByLabel('Note (optional)').fill('GCash ref 8899')
+  await page.getByRole('button', { name: 'Record payment' }).click()
+
+  // The history names each settled expense (and proves the round trip
+  // completed before the postedSettlements asserts below).
+  const history = page.locator('div.rounded-lg.border, div.rounded-xl.border', { hasText: 'Ben paid Ana' })
+  await expect(history.filter({ hasText: '₱4,800.00' })).toContainText('for Tokyo hotel · GCash ref 8899')
+  await expect(history.filter({ hasText: '₱3,200.00' })).toContainText('for Train to Kyoto')
+
+  // ONE insert, one row per selected expense — each with its exact link
+  // and amount, the same note carried on both.
+  expect(postedSettlements).toHaveLength(2)
+  expect(postedSettlements[0]?.expense_id).toBe(E11)
+  expect(postedSettlements[0]?.amount_base_minor).toBe(480000)
+  expect(postedSettlements[1]?.expense_id).toBe(E13)
+  expect(postedSettlements[1]?.amount_base_minor).toBe(320000)
+  expect(postedSettlements[0]?.note).toBe('GCash ref 8899')
+
+  // Both settled — the drill-down's "Who Ben owes" is empty; the debts
+  // no longer linger in the list.
+  await page.getByRole('button', { name: 'Ben' }).click()
+  const drill = page.getByRole('dialog')
+  await expect(drill.getByText('Who Ben owes')).toBeVisible()
+  await expect(drill.getByText('Nobody — nothing to pay.')).toBeVisible()
+})
+
+// v2-14-7 (owner report): recording a payment with NOTHING selected — the
+// v2-14-4 escape hatch for a pair with nothing outstanding — minted a
+// phantom reverse debt (a general payment subtracts from a zero pairwise
+// cell), and recording the phantom away minted its opposite each time —
+// the "loop bug that double the owns and owned value". The dialog now
+// refuses the empty submit INLINE, so the loop cannot start or continue.
+// This test replays the owner's exact mid-loop state: a stray general
+// payment already sits in the history, the phantom debt it shows, and the
+// attempt to record it away is blocked.
+test('an empty "What\'s it for?" can never record — the phantom-debt loop is blocked (v2-14-7)', async ({
+  page,
+}) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  // The stray payment the owner already recorded: Ella paid Ben ₱100 with
+  // no expense link (nothing is outstanding between them in the §6.6
+  // dataset) — the phantom maker.
+  mockSettlements.push({
+    id: '00000000-0000-4000-8000-0000000000c7',
+    trip_id: TRIP_ID,
+    from_member_id: M.ella,
+    to_member_id: M.ben,
+    amount_base_minor: 10000,
+    status: 'confirmed',
+    created_at: '2026-03-05T00:00:00Z',
+    confirmed_at: '2026-03-05T01:00:00Z',
+    expense_id: null,
+    note: null,
+  })
+  await signInWithTrip(page, `/trips/${TRIP_ID}/balances`, mockTripDetailFull)
+
+  // The phantom the stray payment shows: "Ben owes Ella ₱100" — a debt
+  // that exists only because the unlinked payment flipped the zero cell.
+  await page.getByRole('button', { name: 'Ella' }).click()
+  const drill = page.getByRole('dialog')
+  const owesElla = drill.getByText('Who owes Ella')
+  await expect(owesElla).toBeVisible()
+  await expect(
+    drill.locator('li').filter({ hasText: 'Ben' }).filter({ hasText: '₱100.00' }),
+  ).toBeVisible()
+
+  // The owner's next move — record the phantom away from its row.
+  await drill
+    .locator('li')
+    .filter({ hasText: 'Ben' })
+    .filter({ hasText: '₱100.00' })
+    .getByRole('button', { name: 'Record', exact: true })
+    .click()
+  await expect(page.getByLabel('From')).toHaveValue(M.ben)
+  await expect(page.getByLabel('To')).toHaveValue(M.ella)
+  await expect(page.getByLabel('Amount', { exact: true })).toHaveValue('100.00')
+
+  // Nothing is outstanding between them — the old dialog offered the same
+  // "general payment" hole here, and each recording minted the opposite
+  // phantom (the doubling loop). Now: refused, inline, nothing posted.
+  await expect(page.getByTestId('expense-multi')).toContainText('Nothing outstanding between them')
+  await page.getByRole('button', { name: 'Record payment' }).click()
+  await expect(page.getByTestId('record-error')).toContainText(
+    'Nothing is outstanding between them — there is no payment to record here.',
+  )
+  // The dialog stays open with its fields (the drill-down sits behind it).
+  await expect(page.getByLabel('From')).toHaveValue(M.ben)
+  await expect(page.getByLabel('To')).toHaveValue(M.ella)
+  expect(postedSettlements).toHaveLength(0)
+
+  // The other refusal branch: a pair WITH outstanding expenses, nothing
+  // picked — the v2-14-4 rule, now inline in the dialog too.
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  // Close the drill-down behind it, then enter from the generic entry.
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('Who owes Ella')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Record a payment' }).click()
+  await page.getByLabel('From').selectOption({ label: 'Ben' })
+  await page.getByLabel('To').selectOption({ label: 'Ana' })
+  await page.getByLabel('Amount', { exact: true }).fill('4800')
+  await page.getByRole('button', { name: 'Record payment' }).click()
+  await expect(page.getByTestId('record-error')).toContainText('Pick at least one expense')
+  expect(postedSettlements).toHaveLength(0)
+})
+
+test('a regular member records only their own payments (v2-14-3)', async ({ page }) => {
+  mockSettlements.length = 0
+  postedSettlements.length = 0
+  await signInWithTrip(page, `/trips/${TRIP_ID}/balances`, mockTripDetailNonOwner)
+
+  // Drilling your own balance: every "Who Ben owes" row keeps its Record
+  // button — Ben is the payer (hotel ₱4,800, train ₱3,200, taxi ₱500).
+  await page.getByRole('button', { name: 'Ben' }).click()
+  const drill = page.getByRole('dialog')
+  await expect(drill.getByText('Who Ben owes')).toBeVisible()
+  await expect(drill.getByRole('button', { name: 'Record', exact: true })).toHaveCount(3)
+
+  // Nobody else's rows offer buttons: "Who owes Ben" (₱1,500 each) is
+  // other members' payments to record, not Ben's.
+  await expect(drill.getByText('Who owes Ben')).toBeVisible()
+  await expect(drill.getByText('Who owes Ben').locator('xpath=..').getByRole('button', { name: 'Record', exact: true })).toHaveCount(0)
+
+  // Drilling DAN instead: only the debt where BEN is the payer (his ₱500
+  // taxi share) keeps a button — Dan's own debts show none for Ben.
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Dan' }).click()
+  await expect(drill.getByText('Who Dan owes')).toBeVisible()
+  await expect(drill.getByRole('button', { name: 'Record', exact: true })).toHaveCount(1)
+
+  // The generic entry: the From picker is locked to Ben himself, and says
+  // so — only the trip owner can record a payment for anyone.
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Record a payment' }).click()
+  const from = page.getByLabel('From')
+  await expect(from).toBeDisabled()
+  await expect(from).toHaveValue(M.ben)
+  await expect(from.locator('option')).toHaveCount(1)
+  await expect(
+    page.getByText('You are recording your own payment — the trip owner can record one for anyone.'),
+  ).toBeVisible()
 })
 
 // ══════════════════════════════════════════════════════════════════════
@@ -632,8 +1279,33 @@ test('the itinerary shows days, ordered items, edited-by and maps links (UI-10, 
   await expect(page.getByText('Flight to Puerto Princesa')).toBeVisible()
   // v2.10-3 (D45): Time and Location are separate card rows now.
   await expect(page.getByText('09:00 – 14:00')).toBeVisible()
-  await expect(page.getByText('📍 Puerto Princesa Airport')).toBeVisible()
-  await expect(page.getByText('🚗 Flight to Puerto Princesa').first()).toBeVisible()
+  await expect(page.getByText('Puerto Princesa Airport')).toBeVisible()
+  // v2-14-5: the category icons are the expenses page's line-icon family
+  // (stroked SVG, role=img with the category label as its name) — the
+  // emoji set is gone, and uncategorized items render no icon at all.
+  const flightCard = page.locator('[data-item-title="Flight to Puerto Princesa"]')
+  await expect(flightCard.getByRole('img', { name: 'Transport' })).toBeVisible()
+  await expect(
+    page.locator('[data-item-title="Island hopping Tour A"]').getByRole('img', { name: 'Activity' }),
+  ).toBeVisible()
+  await expect(
+    page.locator('[data-item-title="Nacpan beach day"]').getByRole('img', { name: 'Beach' }),
+  ).toBeVisible()
+  await expect(page.locator('[data-item-title="Beach chill (no spot)"]').getByRole('img')).toHaveCount(0)
+
+  // v2-14-5 fix 2: the circle numbers follow the FULL itinerary order
+  // (day, then sort) — the same order the map numbers its pins below
+  // — so they read in order and a row always agrees with its pin.
+  await expect(flightCard.getByTestId('item-number')).toHaveText('1')
+  await expect(
+    page.locator('[data-item-title="Island hopping Tour A"]').getByTestId('item-number'),
+  ).toHaveText('2')
+  await expect(
+    page.locator('[data-item-title="Beach chill (no spot)"]').getByTestId('item-number'),
+  ).toHaveText('3')
+  await expect(
+    page.locator('[data-item-title="Nacpan beach day"]').getByTestId('item-number'),
+  ).toHaveText('4')
 
   // "Open in Maps" deep link (FR-ITN-09) and booking link (FR-ITN-11).
   // v2.4 fix (restored in v2.6.1): the anchor must bind the universal web
@@ -656,7 +1328,8 @@ test('the itinerary shows days, ordered items, edited-by and maps links (UI-10, 
   // Open booking → Open in Maps → Edited by, one line per fact, every
   // info line clamped at 3 lines. The flight card carries the first four
   // rows, the hopping card the last three (no mock card has all seven).
-  const flightCard = page.locator('[data-item-title="Flight to Puerto Princesa"]')
+  // (flightCard was declared near the top for the v2-14-5 number/icon
+  // assertions — same locator, one declaration.)
   const flightText = await flightCard.innerText()
   const flightRows = [
     'Flight to Puerto Princesa',
@@ -705,6 +1378,47 @@ test('the itinerary shows days, ordered items, edited-by and maps links (UI-10, 
   await expect(page.getByRole('heading', { name: 'Day 2' })).toBeVisible()
   await page.getByRole('button', { name: 'All' }).click()
   await expect(page.getByRole('heading', { name: 'Day 1' })).toBeVisible()
+})
+
+test('the itinerary link pills stay on one row on narrow phones (v2-14-9)', async ({ page }) => {
+  // The owner's report: on an actual phone "Open booking" and "Open in
+  // Maps" STILL stacked onto two lines. v2-14-5 had put the pills in one
+  // row INSIDE the content column — but the column is flanked by the
+  // number circle and the two action-button columns and can measure
+  // under the pills' combined width (text zoom, narrow devices), where
+  // the flex-wrap stacked them. v2-14-9 moves the pills into a
+  // full-card-width footer band (nowrap), so one line is guaranteed by
+  // construction. 320 px is the worst-case phone width: the old layout's
+  // content column measured ~176 px there, under the pills' ~188 px —
+  // the exact wrap the owner saw; the pills must share one top edge and
+  // stay inside the viewport.
+  await page.setViewportSize({ width: 320, height: 740 })
+  await signInWithItinerary(page, `/trips/${TRIP_ID}/itinerary`)
+
+  // The Tour A card carries both pills (booking link + coordinates).
+  const card = page.locator('[data-item-title="Island hopping Tour A"]')
+  const booking = card.getByRole('link', { name: 'Open booking' })
+  const maps = card.getByRole('link', { name: 'Open in Maps' })
+  await expect(booking).toBeVisible()
+  await expect(maps).toBeVisible()
+
+  const bb = await booking.boundingBox()
+  const mb = await maps.boundingBox()
+  expect(bb).toBeTruthy()
+  expect(mb).toBeTruthy()
+  // ONE row — same top edge (they stacked before v2-14-9) ...
+  expect(Math.abs(bb!.y - mb!.y)).toBeLessThan(2)
+  // ... and both pills fully inside the 320 px screen.
+  expect(bb!.x + bb!.width).toBeLessThanOrEqual(320)
+  expect(mb!.x + mb!.width).toBeLessThanOrEqual(320)
+
+  // The owner-approved fact order (D45) survives the two-band layout:
+  // ... description, then the pills, then "edited by".
+  const text = await card.innerText()
+  expect(text.indexOf('Bacuit Bay')).toBeGreaterThan(-1)
+  expect(text.indexOf('Open booking')).toBeGreaterThan(text.indexOf('Bacuit Bay'))
+  expect(text.indexOf('Open in Maps')).toBeGreaterThan(text.indexOf('Open booking'))
+  expect(text.indexOf('edited by Ben Editor')).toBeGreaterThan(text.indexOf('Open in Maps'))
 })
 
 test('the map shows numbered markers, a day filter and attribution (UI-12, FR-ITN-08, FR-MAP-01/04)', async ({
@@ -998,7 +1712,7 @@ test('the chrome keeps the v2-13-2 shadow contract and the trip header grid (v2.
   expect(shadowList(shadows.bar)).toContain(',')
 })
 
-test('the add-item form renders place search, the day select and the pin map (UI-11, FR-ITN-03)', async ({
+test('the add-item form renders place search and the pin map, with no day select (UI-11, FR-ITN-03)', async ({
   page,
 }) => {
   await signInWithItinerary(page, `/trips/${TRIP_ID}/itinerary`)
@@ -1014,11 +1728,121 @@ test('the add-item form renders place search, the day select and the pin map (UI
   // Place search box (FR-MAP-03) and the pin-drop alternative (FR-ITN-03).
   await expect(dialog.getByLabel('Location (optional)', { exact: false })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Drop a pin on the map' })).toBeVisible()
-  // Day select lists the generated days (FR-ITN-01/04 move-between-days).
-  await expect(dialog.getByLabel('Day').locator('option')).toHaveText([
-    'Day 1 · 2026-03-01',
-    'Day 2 · 2026-03-02',
-  ])
+  // v2-14-5 (owner request): the Day select is GONE — the dialog was
+  // opened from a day card, so the destination day is already known and
+  // the field would only invite mistakes.
+  await expect(dialog.getByLabel('Day')).toHaveCount(0)
+  await expect(dialog.locator('#item-day')).toHaveCount(0)
+})
+
+// v2-14-5 fix 1 (owner report): "i have 5 days, when i delete the Day 1,
+// the Day 2 should be now the Day 1". Removing a day is a direct
+// itinerary_days delete — the trips-sync trigger that renumbers day_index
+// only fires on trip inserts/updates, so the stored index keeps its gap
+// (Day 2 stays day_index 1). The labels follow the card's POSITION now,
+// so the surviving day reads Day 1, its items renumber from 1-2, and the
+// day-filter pill agrees.
+test('after the first day is deleted the next day becomes Day 1 (v2-14-5)', async ({ page }) => {
+  await signInWithItinerary(page, `/trips/${TRIP_ID}/itinerary`)
+  await expect(page.getByRole('heading', { name: 'Day 1' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Day 2' })).toBeVisible()
+
+  // Day 1 is deleted elsewhere (empty-day-only guard) — simulate the
+  // post-delete server state: only the OLD Day 2 row remains, with its
+  // STALE day_index (1) exactly as Postgres leaves it, and Day 1's items
+  // are gone with the day (the FK cascades).
+  await page.unroute('**/*')
+  await page.route('**/*', async (route) => {
+    const url = route.request().url()
+    if (url.includes('/rest/v1/itinerary_days')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([mockDays[1]]),
+      })
+      return
+    }
+    if (url.includes('/rest/v1/itinerary_items')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(mockItineraryItems.filter((i) => i.day_id === D2)),
+      })
+      return
+    }
+    await mockTripDetailWithItinerary(route)
+  })
+  await page.reload()
+
+  // The surviving day card reads Day 1 (by position, not the stale index).
+  await expect(page.getByRole('heading', { name: 'Day 1' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Day 2' })).toHaveCount(0)
+  // Its date is still the old Day 2's date (Mon, Mar 2) — only the label
+  // renumbers, not the underlying plan.
+  await expect(page.getByText('Mar 2')).toBeVisible()
+  // One day left, so the day-filter clip line is gone (it renders from
+  // two days up — nothing left to segment).
+  await expect(page.getByRole('group', { name: 'Filter itinerary by day' })).toHaveCount(0)
+  // And the items renumber from 1 within the surviving day.
+  await expect(
+    page.locator('[data-item-title="Beach chill (no spot)"]').getByTestId('item-number'),
+  ).toHaveText('1')
+  await expect(
+    page.locator('[data-item-title="Nacpan beach day"]').getByTestId('item-number'),
+  ).toHaveText('2')
+})
+
+// v2-14-6 (owner report): the map's day filter must agree with the
+// itinerary page's v2-14-5 day renumbering — the pills kept labeling by
+// the STALE stored day_index, so after Day 1 was deleted the surviving
+// day still read "Day 2" here while the itinerary page's cards read
+// "Day 1". The pills label by POSITION now, the pin numbers already
+// followed the full itinerary order (v2-14-5 fix 2), and clicking the
+// relabeled pill still filters by that day.
+test('the map day filter relabels after the first day is deleted (v2-14-6)', async ({ page }) => {
+  await signInWithItinerary(page, `/trips/${TRIP_ID}/map`)
+  const dayFilter = page.getByRole('group', { name: 'Filter markers by day' })
+  await expect(dayFilter.getByRole('button', { name: 'Day 1' })).toBeVisible()
+  await expect(dayFilter.getByRole('button', { name: 'Day 2' })).toBeVisible()
+
+  // Post-delete server state, registered AFTER the blanket handler so
+  // these specific endpoints win the match (the v2.13-6 pattern): only
+  // the OLD Day 2 row remains with its STALE day_index (1) exactly as
+  // Postgres leaves it, and Day 1's items are gone with the day (the
+  // FK cascades). Then a reload refetches through them.
+  await page.route('**/rest/v1/itinerary_days*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([mockDays[1]]),
+    })
+  })
+  await page.route('**/rest/v1/itinerary_items*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(mockItineraryItems.filter((i) => i.day_id === D2)),
+    })
+  })
+  await page.reload()
+
+  // The surviving day's pill reads Day 1 (by position, not the stale
+  // index) — the filter agrees with the itinerary page's cards, and
+  // Day 2 is gone.
+  await expect(dayFilter.getByRole('button', { name: 'Day 1' })).toBeVisible()
+  await expect(dayFilter.getByRole('button', { name: 'Day 2' })).toHaveCount(0)
+
+  // The pins renumber with the full itinerary (v2-14-5 fix 2): the old
+  // Day 2's lone located stop is now number 2 (after the unlocated
+  // "Beach chill"), matching its number in the day view.
+  await expect(page.locator('.pasyal-marker')).toHaveCount(1, { timeout: 15_000 })
+  await expect(page.locator('.pasyal-marker').first()).toContainText('2')
+
+  // The relabeled pill still filters: it selects the surviving day and
+  // that day's marker stays on the canvas.
+  await dayFilter.getByRole('button', { name: 'Day 1' }).click()
+  await expect(page.locator('.pasyal-marker')).toHaveCount(1)
+  await expect(page.locator('.pasyal-marker').first()).toContainText('2')
 })
 
 test('place search results appear on the first try (v2.4 fix, FR-MAP-03)', async ({ page }) => {
@@ -1059,8 +1883,10 @@ test('place search results appear on the first try (v2.4 fix, FR-MAP-03)', async
   await place.fill('Nacpan')
 
   // No refocus, no second click: the listbox appears by itself once the
-  // debounced search (300 ms) resolves. (Scoped to the listbox — the Day
-  // <select> also exposes hidden role=option elements.)
+  // debounced search (300 ms) resolves. (Scoped to the listbox for
+  // precision; the form's only <select> — the category — never renders
+  // role=option elements until opened, and the Day select is gone since
+  // v2-14-5.)
   const option = dialog.getByRole('listbox').getByRole('option').first()
   await expect(option).toBeVisible({ timeout: 10_000 })
   await expect(option).toContainText('Nacpan Beach')
@@ -1295,6 +2121,318 @@ test('demo mode in settings adds clearly-labelled simulated pins that never touc
   // v2.13-4: the demo legend chip went with the legend row; the pins
   // themselves still carry the "· Demo" label (checked above).
   await expect(page.getByText('Demo members (simulated)')).toHaveCount(0)
+})
+
+test('the Appearance setting forces and remembers the app theme (v2-14-8)', async ({
+  page,
+}) => {
+  // The OS is emulated DARK for the whole spec, so "system" resolving to
+  // the dark scheme is observable, and a forced Light visibly disagrees
+  // with the OS — the exact combination the owner asked to control.
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await signInMocked(page)
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await expect(page).toHaveURL(/\/settings$/)
+
+  const darkOnHtml = /(^|\s)dark(\s|$)/
+  // Default (nothing stored): "System" is active and follows the dark OS.
+  await expect(page.getByTestId('theme-option-system')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('theme-option-light')).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.locator('html')).toHaveClass(darkOnHtml)
+
+  // Forced Light: the class drops even though the OS stays dark, and the
+  // browser-chrome meta tags repaint to the light surface.
+  await page.getByTestId('theme-option-light').click()
+  await expect(page.locator('html')).not.toHaveClass(darkOnHtml)
+  await expect(page.getByTestId('theme-option-light')).toHaveAttribute('aria-pressed', 'true')
+  expect(
+    await page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll('meta[name="theme-color"]'),
+        (m) => m.getAttribute('content'),
+      ),
+    ),
+  ).toEqual(['#f5f5f5', '#f5f5f5'])
+
+  // Forced Dark: the class returns.
+  await page.getByTestId('theme-option-dark').click()
+  await expect(page.locator('html')).toHaveClass(darkOnHtml)
+  expect(
+    await page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll('meta[name="theme-color"]'),
+        (m) => m.getAttribute('content'),
+      ),
+    ),
+  ).toEqual(['#0e0e0e', '#0e0e0e'])
+
+  // Back to System: the OS wins again — dark, and the media-scoped
+  // meta contents are restored.
+  await page.getByTestId('theme-option-system').click()
+  await expect(page.locator('html')).toHaveClass(darkOnHtml)
+  expect(
+    await page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll('meta[name="theme-color"]'),
+        (m) => m.getAttribute('content'),
+      ),
+    ),
+  ).toEqual(['#f5f5f5', '#0e0e0e'])
+
+  // Remembered: choose Light, reload — the plugin reads the stored
+  // preference before first paint, so the app stays light on a dark OS
+  // with no flash-of-wrong-theme assertion needed beyond the class.
+  await page.getByTestId('theme-option-light').click()
+  await page.reload()
+  await expect(page.getByTestId('theme-option-light')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('html')).not.toHaveClass(darkOnHtml)
+  expect(await page.evaluate(() => window.localStorage.getItem('pasyal:theme-preference'))).toBe(
+    'light',
+  )
+})
+
+// ══════════════════════════════════════════════════════════════════════
+// v2-14-10 — the Members tab's Notes card (owner pass)
+// ══════════════════════════════════════════════════════════════════════
+// Stateful trip_notes mocks: POST/PATCH/DELETE mutate an in-memory list
+// the GET returns, so the full CRUD cycle runs against deterministic
+// data (the same pattern the M5 stateful handlers use).
+
+const NOTES_STATE = {
+  notes: [] as Array<Record<string, unknown>>,
+}
+
+function mockNoteRow(
+  id: string,
+  body: string,
+  important: boolean,
+  createdAt: string,
+): Record<string, unknown> {
+  return {
+    id,
+    trip_id: TRIP_ID,
+    body,
+    important,
+    created_by: OWNER_ID,
+    created_at: createdAt,
+    updated_at: createdAt,
+    created_by_profile: { display_name: 'Ana' },
+  }
+}
+
+async function notesRoute(route: Route) {
+  const url = route.request().url()
+
+  if (url.includes('/rest/v1/trip_notes')) {
+    const method = route.request().method()
+
+    if (method === 'POST') {
+      // v2-14-14: the DB stamps created_by from the JWT (the
+      // 20261206140000 trigger), and the client sends the author too —
+      // the mock answers with the signed-in owner the way the server
+      // would, so the created row's footer reads "You".
+      const body = route.request().postDataJSON() as { body: string; important?: boolean }
+      const id = `00000000-0000-4000-8000-0000000000n${NOTES_STATE.notes.length + 1}`
+      const row = mockNoteRow(id, body.body, body.important ?? false, new Date().toISOString())
+      NOTES_STATE.notes.push(row)
+      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify([row]) })
+      return
+    }
+
+    if (method === 'PATCH') {
+      const idFilter = url.match(/[?&]id=eq\.([^&]+)/)
+      const patch = route.request().postDataJSON() as Record<string, unknown>
+      for (const row of NOTES_STATE.notes) {
+        if (row.id === idFilter?.[1]) Object.assign(row, patch, { updated_at: new Date().toISOString() })
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+      return
+    }
+
+    if (method === 'DELETE') {
+      const idFilter = url.match(/[?&]id=eq\.([^&]+)/)
+      NOTES_STATE.notes = NOTES_STATE.notes.filter((n) => n.id !== idFilter?.[1])
+      await route.fulfill({ status: 204, body: '' })
+      return
+    }
+
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(NOTES_STATE.notes),
+    })
+    return
+  }
+
+  await mockTripDetail(route)
+}
+
+test('the Members tab offers a Notes card with create, pin, edit and delete (v2-14-10)', async ({
+  page,
+}) => {
+  NOTES_STATE.notes = [mockNoteRow('00000000-0000-4000-8000-0000000000n0', 'Meet at Terminal 3, 06:15 — allow for traffic.', false, '2026-03-01T08:00:00Z')]
+  await signInWithTrip(page, `/trips/${TRIP_ID}`, notesRoute)
+
+  const card = page.getByTestId('notes-card')
+  await expect(card).toBeVisible()
+  // CardTitle is a styled div, not a heading element — match the text.
+  await expect(card.getByText('Notes', { exact: true })).toBeVisible()
+
+  // The seeded note renders with the v2-14-12 card footer: the owner
+  // authored it, so the meta line reads "You" (avatar initials "A").
+  await expect(card.getByText('Meet at Terminal 3, 06:15 — allow for traffic.')).toBeVisible()
+  await expect(card.getByText('You', { exact: true })).toBeVisible()
+
+  // v2-14-12: Copy puts the note body on the clipboard ("Copied!" flashes).
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await card.getByRole('button', { name: 'Copy' }).click()
+  await expect
+    .poll(async () => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe('Meet at Terminal 3, 06:15 — allow for traffic.')
+
+  // Validation: an empty note is refused client-side, before any POST —
+  // driven through the v2-14-12 Ctrl+Enter shortcut this time.
+  await card.getByLabel('New note').press('Control+Enter')
+  await expect(card.getByText('Write the note first')).toBeVisible()
+
+  // Create an important note through the form (the "Pin as important"
+  // pill is scoped to the create form — the row star buttons carry
+  // the v2-14-10 labels), submitting with the shortcut.
+  await card.getByLabel('New note').fill('Book the van before Friday.')
+  await card.locator('form').getByLabel('Pin as important').check()
+  await card.getByLabel('New note').press('Control+Enter')
+  const importantList = card.getByTestId('important-notes-list')
+  await expect(importantList).toBeVisible()
+  await expect(importantList.getByText('Book the van before Friday.')).toBeVisible()
+  await expect(importantList.getByRole('button', { name: 'Remove from Important' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  // The seeded (regular) note stays below the Important list.
+  await expect(card.getByText('Meet at Terminal 3, 06:15 — allow for traffic.')).toBeVisible()
+
+  // Edit it: the row becomes the editor.
+  await importantList.getByRole('button', { name: 'Edit' }).click()
+  await card.getByLabel('Edit note').fill('Book the 10-seater van before Friday.')
+  await card.getByRole('button', { name: 'Save note' }).click()
+  await expect(importantList.getByText('Book the 10-seater van before Friday.')).toBeVisible()
+  await expect(card.getByText('Book the van before Friday.')).toHaveCount(0)
+
+  // Unpin it: the note leaves the Important list but stays on the card.
+  await importantList.getByRole('button', { name: 'Remove from Important' }).click()
+  await expect(card.getByTestId('important-notes-list')).toHaveCount(0)
+  await expect(card.getByText('Book the 10-seater van before Friday.')).toBeVisible()
+
+  // Pin it back from the regular list — the star button of THAT row
+  // (two regular rows exist at this point, so scope by row text).
+  const createdRow = card.locator('li', { hasText: 'Book the 10-seater van before Friday.' })
+  await createdRow.getByRole('button', { name: 'Mark as important' }).click()
+  await expect(card.getByTestId('important-notes-list')).toBeVisible()
+  await expect(
+    card.getByTestId('important-notes-list').getByText('Book the 10-seater van before Friday.'),
+  ).toBeVisible()
+
+  // Delete it: confirmed in a dialog, then gone from the card.
+  await card.getByTestId('important-notes-list').getByRole('button', { name: 'Delete' }).click()
+  await page.getByRole('button', { name: 'Delete note' }).click()
+  await expect(card.getByText('Book the 10-seater van before Friday.')).toHaveCount(0)
+  // The seeded note is untouched by all of the above.
+  await expect(card.getByText('Meet at Terminal 3, 06:15 — allow for traffic.')).toBeVisible()
+})
+
+// ══════════════════════════════════════════════════════════════════════
+// v2-14-14 — the Members tab's Notes card on a phone screen (owner pass)
+// ══════════════════════════════════════════════════════════════════════
+// The owner's six asks, verified at a 390×844 viewport: the compose hint
+// is hidden (no keyboard to hint at), the footer is ONE line (a long
+// author truncates instead of wrapping), and Edit/Delete live behind
+// the ellipses popover while Copy stays inline. The create POST carries
+// the author — the "Former member" root cause is closed end-to-end.
+
+test.describe('Members tab Notes card on a phone screen (v2-14-14)', () => {
+  test.use({ viewport: { width: 390, height: 844 } })
+
+  test('one-line footer, hidden shortcut hint, Edit/Delete behind the ellipses popover', async ({
+    page,
+  }) => {
+    NOTES_STATE.notes = [
+      mockNoteRow(
+        '00000000-0000-4000-8000-0000000000p1',
+        'Meet at Terminal 3, 06:15 — allow for traffic.',
+        false,
+        '2026-03-01T08:00:00Z',
+      ),
+      // A long author name: the meta line must truncate, never wrap.
+      {
+        id: '00000000-0000-4000-8000-0000000000p2',
+        trip_id: TRIP_ID,
+        body: 'Book the van before Friday.',
+        important: false,
+        created_by: '00000000-0000-4000-8000-0000000000e9',
+        created_at: '2026-03-01T09:00:00Z',
+        updated_at: '2026-03-01T09:00:00Z',
+        created_by_profile: { display_name: 'Ferdinand Maximilian Dela Cruz III' },
+      },
+    ]
+    const postedBodies: Array<Record<string, unknown>> = []
+    page.on('request', (req) => {
+      if (req.url().includes('/rest/v1/trip_notes') && req.method() === 'POST')
+        postedBodies.push(req.postDataJSON() as Record<string, unknown>)
+    })
+    await signInWithTrip(page, `/trips/${TRIP_ID}`, notesRoute)
+
+    const card = page.getByTestId('notes-card')
+    const row = card.locator('li', { hasText: 'Meet at Terminal 3' })
+    const longRow = card.locator('li', { hasText: 'Book the van before Friday.' })
+
+    // 1. The shortcut hint is hidden on a phone — no keyboard, no hint.
+    await expect(card.getByText('Ctrl + Enter')).toBeHidden()
+
+    // 2. The footer carries the CREATOR's name (a long one truncates).
+    await expect(card.getByText('Ferdinand Maximilian Dela Cruz III')).toBeVisible()
+    await expect(card.getByText('You', { exact: true })).toBeVisible()
+
+    // 3. One line: the meta paragraph never grows a second row, and the
+    //    long name truncates (scrollWidth beyond the clipped box).
+    const metaHeights = await card.locator('footer > p').evaluateAll(
+      (els) => els.map((el) => el.getBoundingClientRect().height),
+    )
+    for (const h of metaHeights) expect(h).toBeLessThanOrEqual(24)
+    const truncates = await longRow
+      .locator('footer p span.truncate')
+      .evaluate((el) => el.scrollWidth > el.clientWidth)
+    expect(truncates).toBe(true)
+
+    // 4. On the phone the text buttons are gone; the ellipses carries
+    //    Edit/Delete in its popover menu (Copy stays inline).
+    await expect(row.getByRole('button', { name: 'Edit', exact: true })).toBeHidden()
+    await expect(row.getByRole('button', { name: 'Delete', exact: true })).toBeHidden()
+    await row.getByRole('button', { name: 'Note actions' }).click()
+    const menu = page.getByRole('menu')
+    await expect(menu).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'Edit note' })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'Delete note' })).toBeVisible()
+
+    // 5. Edit rides the popover: the row becomes the editor as before.
+    await menu.getByRole('menuitem', { name: 'Edit note' }).click()
+    await expect(menu).toHaveCount(0)
+    await card.getByLabel('Edit note').fill('Meet at Terminal 3, 06:15 — bring the tickets.')
+    await card.getByRole('button', { name: 'Save note' }).click()
+    await expect(card.getByText('Meet at Terminal 3, 06:15 — bring the tickets.')).toBeVisible()
+
+    // 6. Delete rides the same popover; the confirm dialog is unchanged.
+    await longRow.getByRole('button', { name: 'Note actions' }).click()
+    await menu.getByRole('menuitem', { name: 'Delete note' }).click()
+    await page.getByRole('button', { name: 'Delete note' }).click()
+    await expect(card.getByText('Book the van before Friday.')).toHaveCount(0)
+
+    // 7. A note created on the phone POSTs WITH the author — the
+    //    "Former member" root cause is closed at the source.
+    await card.getByLabel('New note').fill('Packing cubes are in the blue bin.')
+    await card.getByRole('button', { name: 'Add note' }).click()
+    await expect(card.getByText('Packing cubes are in the blue bin.')).toBeVisible()
+    expect(postedBodies.at(-1)?.created_by).toBe(OWNER_ID)
+  })
 })
 
 // ══════════════════════════════════════════════════════════════════════

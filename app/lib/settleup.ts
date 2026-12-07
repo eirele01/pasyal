@@ -175,3 +175,268 @@ export function settleUpShareText(
   if (lines.length === 0) return `${header}\nAll settled — nothing to pay.`
   return `${header}\n${lines.join('\n')}\nAll settled once these ${payments.length} ${payments.length === 1 ? 'payment is' : 'payments are'} made.`
 }
+
+// ─── v2-14-1: pairwise debts — who owes whom (owner-requested) ─────────
+//
+// Owner-reported confusions, from real usage:
+//   * "In the member balance modal, you don't know who you need to pay
+//     or which member you owed." Nets are per-member totals; they never
+//     say between WHOM the money flows.
+//   * "If you have a positive balance and another member paid and you owe
+//     them, it just subtracts from your positive balance." Netting hides
+//     pairwise debts: +300 in one direction and −100 in the other show as
+//     a single +200.
+//
+// The pairwise engine keeps the §6.4 invariant EXACTLY: allocating each
+// expense share among its payers (a transportation problem solved with
+// the same greedy matcher as §6.5, then dropping the self-diagonal
+// "member owes their own payment" cell) reconstructs paid − owed with
+// zero drift, for every member, in every dataset.
+
+/** A settlement with an optional per-expense link (v2-14-1). */
+export interface SettlementWithExpense {
+  fromMemberId: string
+  toMemberId: string
+  amountMinor: number
+  expenseId?: string | null
+}
+
+/** Minimal expense shape for pairwise allocation (mirrors DB rows + id). */
+export interface PairwiseExpense {
+  id: string
+  payers: { memberId: string; amountMinor: number }[]
+  splits: { memberId: string; owedBaseMinor: number }[]
+}
+
+/** A pairwise debt: `fromMemberId` owes `toMemberId` this much (positive). */
+export interface PairwiseDebt {
+  fromMemberId: string
+  toMemberId: string
+  amountMinor: number
+}
+
+function cellKey(fromId: string, toId: string): string {
+  return `${fromId}|${toId}`
+}
+
+/**
+ * Allocates ONE expense's shares among its payers: debt(x→p) =
+ * share_x · paid_p / total, resolved to integers with the §6.5 greedy
+ * matcher (largest remaining share ↔ largest remaining payment, ties by
+ * input order). Every share (row) and every payment (column) is exhausted
+ * exactly; the self-diagonal cell cancels and is dropped, which keeps the
+ * remaining cells exactly consistent with §6.4 — see the header note.
+ */
+export function allocateExpensePairwise(expense: PairwiseExpense): Map<string, number> {
+  const cells = new Map<string, number>()
+
+  const rows = expense.splits
+    .map((split, order) => ({ memberId: split.memberId, left: split.owedBaseMinor, order }))
+    .filter((row) => row.left > 0)
+    .sort((a, b) => b.left - a.left || a.order - b.order)
+  const cols = expense.payers
+    .map((payer, order) => ({ memberId: payer.memberId, left: payer.amountMinor, order }))
+    .filter((col) => col.left > 0)
+    .sort((a, b) => b.left - a.left || a.order - b.order)
+
+  let ri = 0
+  let ci = 0
+  while (ri < rows.length && ci < cols.length) {
+    const row = rows[ri]!
+    const col = cols[ci]!
+    const amount = Math.min(row.left, col.left)
+
+    // The self-diagonal exchange still happens (both sides exhaust) but
+    // cancels, so it is never recorded as a debt.
+    if (amount > 0 && row.memberId !== col.memberId) {
+      const key = cellKey(row.memberId, col.memberId)
+      cells.set(key, (cells.get(key) ?? 0) + amount)
+    }
+    row.left -= amount
+    col.left -= amount
+    if (row.left === 0) ri++
+    if (col.left === 0) ci++
+  }
+
+  return cells
+}
+
+/**
+ * The signed pairwise debt map after every expense and settlement:
+ * `${debtor}|${creditor}` → minor still owed. A recorded payment reduces
+ * the payer's debt to the recipient, so the cell can go negative — a
+ * negative cell simply means the reverse debt (creditor owes debtor).
+ */
+export function pairwiseDebts(
+  expenses: PairwiseExpense[],
+  settlements: SettlementWithExpense[],
+): Map<string, number> {
+  const cells = new Map<string, number>()
+  const add = (key: string, delta: number) => {
+    cells.set(key, (cells.get(key) ?? 0) + delta)
+  }
+
+  for (const expense of expenses) {
+    for (const [key, amount] of allocateExpensePairwise(expense)) add(key, amount)
+  }
+  for (const settlement of settlements) {
+    add(cellKey(settlement.fromMemberId, settlement.toMemberId), -settlement.amountMinor)
+  }
+
+  // Cells that net to exactly zero (a share paid back precisely) are
+  // dropped so listings stay clean.
+  for (const [key, value] of cells) {
+    if (value === 0) cells.delete(key)
+  }
+  return cells
+}
+
+/** Signed pairwise debt of `fromId` toward `toId` (negative = reverse). */
+export function pairwiseBetween(cells: Map<string, number>, fromId: string, toId: string): number {
+  return cells.get(cellKey(fromId, toId)) ?? 0
+}
+
+/** Signed pairwise debt within ONE expense only (no settlements applied). */
+export function expensePairwiseBetween(
+  expense: PairwiseExpense,
+  fromId: string,
+  toId: string,
+): number {
+  return allocateExpensePairwise(expense).get(cellKey(fromId, toId)) ?? 0
+}
+
+/**
+ * Positive pairwise debts only, as a list — "who owes whom" — ordered by
+ * amount descending, then ids, so the order is deterministic.
+ */
+export function pairwiseList(cells: Map<string, number>): PairwiseDebt[] {
+  const debts: PairwiseDebt[] = []
+  for (const [key, value] of cells) {
+    if (value === 0) continue
+    const [fromId, toId] = key.split('|') as [string, string]
+    debts.push(
+      value > 0
+        ? { fromMemberId: fromId, toMemberId: toId, amountMinor: value }
+        : { fromMemberId: toId, toMemberId: fromId, amountMinor: -value },
+    )
+  }
+  debts.sort((a, b) => b.amountMinor - a.amountMinor || a.fromMemberId.localeCompare(b.fromMemberId))
+  return debts
+}
+
+/**
+ * Gross who-owes-whom summary for one member, the anti-netting view:
+ * `owesMinor` = everything this member still owes others, `owedMinor` =
+ * everything others still owe them. net = owed − owes holds exactly (§6.4).
+ */
+export function memberPairwiseGross(
+  cells: Map<string, number>,
+  memberId: string,
+): { owesMinor: number; owedMinor: number } {
+  let owesMinor = 0
+  let owedMinor = 0
+  for (const debt of pairwiseList(cells)) {
+    if (debt.fromMemberId === memberId) owesMinor += debt.amountMinor
+    if (debt.toMemberId === memberId) owedMinor += debt.amountMinor
+  }
+  return { owesMinor, owedMinor }
+}
+
+/**
+ * Per-expense pairwise debt between two members minus every payment that
+ * covers it (v2-14-1; whole-pair attribution since v2-14-3):
+ *
+ *   1. the payments recorded against that exact expense (linked), then
+ *   2. the pair's GENERAL payments (no expense link) distributed over
+ *      the remaining expenses in the input order.
+ *
+ * The surviving options always sum to the pair's remaining pairwise debt,
+ * so the drill-down's expense list, the row total and the record dialog's
+ * "What's it for?" list can never disagree again — the owner's v2-14-3
+ * report was exactly that: a row saying ₱100 while the list still showed
+ * three expenses of ₱100 each, "already paid but still in the list"
+ * (payments recorded from the settle-up card carried no expense link and
+ * were invisible to the per-expense view). Attribution is deterministic
+ * (input order — the caller's display order): the first listed expense is
+ * covered first.
+ */
+export function expenseDebtOptions(
+  expenses: PairwiseExpense[],
+  settlements: SettlementWithExpense[],
+  fromId: string,
+  toId: string,
+): { expenseId: string; amountMinor: number }[] {
+  // Step 1 — per-expense remaining after the payments linked to it.
+  const remaining = new Map<string, number>()
+  for (const expense of expenses) {
+    let amount = allocateExpensePairwise(expense).get(cellKey(fromId, toId)) ?? 0
+    if (amount <= 0) continue
+
+    for (const settlement of settlements) {
+      if (
+        settlement.expenseId === expense.id &&
+        settlement.fromMemberId === fromId &&
+        settlement.toMemberId === toId
+      ) {
+        amount -= settlement.amountMinor
+      }
+    }
+    if (amount > 0) remaining.set(expense.id, amount)
+  }
+
+  // Step 2 — the pair's general payments cover what is left, in the
+  // caller's expense order. A payment recorded from anywhere (settle-up
+  // card, modal row) with no expense link reduces the same debts the
+  // pairwise total counts — over-coverage just clamps at zero.
+  let generalPool = 0
+  for (const settlement of settlements) {
+    if (
+      settlement.expenseId == null &&
+      settlement.fromMemberId === fromId &&
+      settlement.toMemberId === toId
+    ) {
+      generalPool += settlement.amountMinor
+    }
+  }
+
+  const options: { expenseId: string; amountMinor: number }[] = []
+  for (const expense of expenses) {
+    let amount = remaining.get(expense.id) ?? 0
+    if (generalPool > 0 && amount > 0) {
+      const covered = Math.min(amount, generalPool)
+      amount -= covered
+      generalPool -= covered
+    }
+    if (amount > 0) options.push({ expenseId: expense.id, amountMinor: amount })
+  }
+  return options
+}
+
+/**
+ * What `fromId` still owes per expense id across ALL payers — the
+ * "not yet paid" signal behind the expenses list's per-row Record payment
+ * button (v2-14-2; whole-trip attribution since v2-14-3). Built from the
+ * same expenseDebtOptions the drill-down and record dialog use, so a
+ * payment recorded anywhere covers the same expenses everywhere: a
+ * general payment now also retires the per-row buttons it pays for. An
+ * overpayment clamps at zero instead of flipping an expense negative.
+ */
+export function expenseOutstandingMap(
+  expenses: PairwiseExpense[],
+  settlements: SettlementWithExpense[],
+  fromId: string,
+): Map<string, number> {
+  const payers = new Set<string>()
+  for (const expense of expenses) {
+    for (const payer of expense.payers) payers.add(payer.memberId)
+  }
+
+  const map = new Map<string, number>()
+  for (const payerId of payers) {
+    if (payerId === fromId) continue
+    for (const option of expenseDebtOptions(expenses, settlements, fromId, payerId)) {
+      map.set(option.expenseId, (map.get(option.expenseId) ?? 0) + option.amountMinor)
+    }
+  }
+  return map
+}

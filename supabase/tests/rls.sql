@@ -31,7 +31,7 @@
 -- ══════════════════════════════════════════════════════════════════════
 
 BEGIN;
-SELECT plan(215);
+SELECT plan(223);
 
 -- Fixture identifiers (deterministic, so the assertions can reference them)
 --   alice : 00000000-0000-4000-8000-000000000001  (trip owner + member)
@@ -2645,6 +2645,89 @@ SELECT throws_ok(
   'an archived trip cannot change the sharing flag either (BR-03)'
 );
 
+-- ─── v2-14-14: trip notes authorship is stamped, not supplied ───────
+-- The owner's bug (real usage): every note footer read "Former member"
+-- because created_by was never set — the v2-14-10 migration gave the
+-- column no default/trigger and the client insert never sent it. The
+-- 20261206140000 trigger stamps it from the JWT (the itinerary
+-- updated_by pattern), so a fresh trip proves both directions.
+
+SELECT set_config('role', 'authenticated', true);
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}',
+  true
+);
+
+SELECT lives_ok(
+  $sql$
+    INSERT INTO public.trips (id, name, start_date, end_date, base_currency, owner_id)
+    VALUES ('00000000-0000-4000-8000-0000000000c3', 'Notes Authorship Trip', '2026-04-01', '2026-04-05',
+            'PHP', '00000000-0000-4000-8000-000000000001')
+  $sql$,
+  'the owner creates a fresh, active trip for the v2-14-14 section'
+);
+
+SELECT lives_ok(
+  $sql$
+    INSERT INTO public.trip_members (id, trip_id, user_id, display_name, role)
+    VALUES ('00000000-0000-4000-8000-0000000000c4', '00000000-0000-4000-8000-0000000000c3',
+            '00000000-0000-4000-8000-000000000001', 'Ana', 'owner')
+  $sql$,
+  'the owner adds their own membership row'
+);
+
+-- (1) the v2-14-10 client shape: no author supplied
+SELECT lives_ok(
+  $sql$
+    INSERT INTO public.trip_notes (id, trip_id, body)
+    VALUES ('00000000-0000-4000-8000-0000000000d1',
+            '00000000-0000-4000-8000-0000000000c3', 'Meet at Terminal 3, 06:15.')
+  $sql$,
+  'a member writes a note without supplying an author (the pre-fix client shape)'
+);
+
+SELECT is(
+  (SELECT created_by FROM public.trip_notes WHERE id = '00000000-0000-4000-8000-0000000000d1'),
+  '00000000-0000-4000-8000-000000000001'::uuid,
+  'the trigger stamps created_by from the JWT — the author is recorded server-side (v2-14-14)'
+);
+
+-- (2) a supplied author cannot be forged
+SELECT lives_ok(
+  $sql$
+    INSERT INTO public.trip_notes (id, trip_id, body, created_by)
+    VALUES ('00000000-0000-4000-8000-0000000000d2',
+            '00000000-0000-4000-8000-0000000000c3', 'Pin this one.', '00000000-0000-4000-8000-000000000002')
+  $sql$,
+  'a member supplies a created_by — the insert itself stays allowed (RLS checks membership)'
+);
+
+SELECT is(
+  (SELECT created_by FROM public.trip_notes WHERE id = '00000000-0000-4000-8000-0000000000d2'),
+  '00000000-0000-4000-8000-000000000001'::uuid,
+  'the trigger overwrites a client-supplied created_by — authorship cannot be spoofed'
+);
+
+-- (3) no JWT (the server path): the stamp is skipped
+SELECT set_config('role', 'postgres', true);
+SELECT set_config('request.jwt.claims', '', true);
+
+SELECT lives_ok(
+  $sql$
+    INSERT INTO public.trip_notes (id, trip_id, body)
+    VALUES ('00000000-0000-4000-8000-0000000000d3',
+            '00000000-0000-4000-8000-0000000000c3', 'Server-written row with no author.')
+  $sql$,
+  'a server-side insert (no JWT) still works'
+);
+
+SELECT is(
+  (SELECT created_by FROM public.trip_notes WHERE id = '00000000-0000-4000-8000-0000000000d3'),
+  NULL::uuid,
+  'without a JWT the trigger leaves created_by NULL (service path — the footer fallback covers it)'
+);
+
 -- ─── 2026-11-11 hotfix: explicit Data API grants ────────────────────────
 -- Supabase changelog 45329: new public tables are no longer auto-granted
 -- to anon/authenticated/service_role, so migration
@@ -2661,8 +2744,8 @@ SELECT is(
     WHERE CASE WHEN schemaname = 'public'
                THEN has_table_privilege('authenticated', 'public.' || tablename, 'SELECT')
                ELSE false END),
-  13,
-  'authenticated can SELECT every public table through the Data API (42501 hotfix)'
+  14,
+  'authenticated can SELECT every public table through the Data API (42501 hotfix; 14 since trip_notes, v2-14-10)'
 );
 
 -- The CASE guard matters: Postgres may evaluate WHERE terms in any order,
@@ -2676,8 +2759,8 @@ SELECT is(
                     AND has_table_privilege('authenticated', 'public.' || tablename, 'DELETE')
                     AND has_table_privilege('authenticated', 'public.' || tablename, 'UPDATE')
                ELSE false END),
-  12,
-  'authenticated INSERT/DELETE everywhere; table-level UPDATE on all but trip_members (D9 column grant)'
+  13,
+  'authenticated INSERT/DELETE everywhere; table-level UPDATE on all but trip_members (D9 column grant; 13 since trip_notes, v2-14-10)'
 );
 
 SELECT ok(
@@ -2698,8 +2781,8 @@ SELECT is(
                     AND has_table_privilege('service_role', 'public.' || tablename, 'UPDATE')
                     AND has_table_privilege('service_role', 'public.' || tablename, 'DELETE')
                ELSE false END),
-  13,
-  'service_role keeps full table privileges (admin/server path, full UPDATE incl. trip_members)'
+  14,
+  'service_role keeps full table privileges (admin/server path, full UPDATE incl. trip_members; 14 since trip_notes, v2-14-10)'
 );
 
 SELECT is(

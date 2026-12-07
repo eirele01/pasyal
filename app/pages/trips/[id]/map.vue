@@ -22,6 +22,13 @@
  * presence line are gone, and the map component itself gains edge
  * indicators that point at pins/stops outside the current view.
  *
+ * v2-14-6 (owner request): the day filter's pills label by POSITION —
+ * the itinerary page's v2-14-5 day-renumbering fix extended here. A day
+ * delete leaves the survivors' stored day_index stale (the renumber
+ * trigger only fires on trip edits), so the pills kept reading
+ * "Day 2..5" after Day 1 was removed while the itinerary cards read
+ * Day 1..4; the filter now agrees with them.
+ *
  * Positions arrive through the private realtime channel owned by the
  * trip wrapper's engine component (useLiveLocation); this page only
  * reads that state and flips the sharing flag.
@@ -78,6 +85,22 @@ const selectedDay = ref<'all' | string>('all')
 const locatedItems = computed<ItemWithEditor[]>(() =>
   items.value.filter((i) => i.lat !== null && i.lng !== null),
 )
+
+// ── v2-14-6: the day pills label by POSITION, not stored day_index ────
+// The itinerary page's v2-14-5 fix 1 relabeled the day cards by
+// position because removeDay is a direct itinerary_days delete and the
+// trips-sync trigger renumbers day_index only on trip edits — a delete
+// leaves the survivors' stored index stale, so this filter's pills kept
+// reading "Day 2..5" after Day 1 went. Days load ordered by day_index,
+// so the position in that list is the same contiguous rank the
+// itinerary cards label by: the old Day 2's pill reads Day 1 here too.
+// (The pin numbers already agree — both pages sort items by the same
+// (day_index, sort_order, id) comparator.)
+const dayPositionById = computed(() => {
+  const rank = new Map<string, number>()
+  days.value.forEach((day, position) => rank.set(day.id, position))
+  return rank
+})
 
 const markers = computed<TripMapMarker[]>(() => {
   // Numbering follows the full itinerary order (day, then sort), so the
@@ -368,7 +391,9 @@ useRealtimeTables(
         :disabled="!dayWithItems(day.id)"
         @click="selectedDay = day.id"
       >
-        {{ dayLabel(day.day_index) }}
+        <!-- v2-14-6: position-based label — agrees with the itinerary
+             page's day cards after a day delete (stale day_index). -->
+        {{ dayLabel(dayPositionById.get(day.id) ?? 0) }}
       </Button>
     </div>
 

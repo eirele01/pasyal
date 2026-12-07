@@ -257,6 +257,9 @@ describe('snapshots', () => {
     // v2.11: the balances kind keys its own namespace.
     expect(snapshotKey('balances', TRIP)).not.toBe(snapshotKey('expenses', TRIP))
     expect(snapshotKey('balances', TRIP)).toBe('pasyal:snap:v1:balances:' + TRIP)
+    // v2-14-2: the settlements kind (the expenses tab's record buttons).
+    expect(snapshotKey('settlements', TRIP)).not.toBe(snapshotKey('balances', TRIP))
+    expect(snapshotKey('settlements', TRIP)).toBe('pasyal:snap:v1:settlements:' + TRIP)
   })
 })
 

@@ -9,6 +9,13 @@
  * Delete (was as-child + NuxtLink) — same element, same variant, same
  * size — so the two pills can never drift apart in height in any
  * browser (the anchor/button merge was the only asymmetry left).
+ *
+ * v2-14-11 (owner-reported): "Pay your share" gets the same plain-Button
+ * conversion — it was the last remaining as-child + NuxtLink pill in the
+ * header row, and on the owner's real device it rendered a different
+ * height from the Edit/Delete buttons next to it. It is now the same
+ * element, same variant, same size (navigateTo in the handler), so all
+ * three pills are identical by construction.
  */
 import { categoryLabel } from '~/lib/expenses'
 import { formatDate, formatMoneyMinor } from '~/lib/trips'
@@ -22,7 +29,7 @@ const user = useSupabaseUser()
 const tripId = route.params.id as string
 const expenseId = route.params.expenseId as string
 
-const { trip, members, load, isOwner, isArchived, currencyExponent } =
+const { trip, members, load, isOwner, isArchived, currencyExponent, myMembership } =
   useTripData(tripId)
 
 useSeoMeta({ title: 'Expense' })
@@ -40,6 +47,24 @@ const canManage = computed(
     !isArchived.value &&
     (expense.value.created_by === user.value?.id || isOwner.value),
 )
+
+// ── "Pay your share" (v2-14-1) ────────────────────────────────────
+/** The signed-in member's share of THIS expense (minor units). */
+const myShareMinor = computed(() => {
+  const me = myMembership.value?.id
+  if (!me || !expense.value) return 0
+  return expense.value.expense_splits
+    .filter((split) => split.member_id === me)
+    .reduce((acc, split) => acc + split.owed_base_minor, 0)
+})
+
+/** True when the signed-in member still owes someone else for this expense. */
+const canSettleShare = computed(() => {
+  if (!expense.value || !myMembership.value || isArchived.value) return false
+  const me = myMembership.value.id
+  const anotherPayer = expense.value.expense_payers.some((payer) => payer.member_id !== me)
+  return anotherPayer && myShareMinor.value > 0
+})
 
 async function loadExpense() {
   const [{ data: row, error }, { data: logRows }] = await Promise.all([
@@ -153,19 +178,35 @@ const convertedLabel = computed(() => {
       >
         ← Back to expenses
       </NuxtLink>
-      <div v-if="canManage" class="flex items-center gap-2">
-        <!-- v2-13-3: both actions are plain Buttons — identical chrome,
-             identical height; navigation happens in the handler. -->
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- v2-14-11: the same plain-Button conversion v2-13-3 gave Edit —
+             as-child + NuxtLink renders an anchor that drifted in height
+             from the real buttons beside it on the owner's device. Plain
+             Button + navigateTo: identical element, variant and size as
+             Edit and Delete, so the three pills can never differ in
+             height in any browser. -->
         <Button
+          v-if="canSettleShare"
           size="sm"
           variant="outline"
-          @click="navigateTo(`/trips/${tripId}/expenses/${expenseId}/edit`)"
+          @click="navigateTo(`/trips/${tripId}/balances?expense=${expenseId}`)"
         >
-          Edit
+          Pay your share
         </Button>
-        <Button size="sm" variant="outline" class="text-destructive" @click="deleteOpen = true">
-          Delete
-        </Button>
+        <!-- v2-13-3: both actions are plain Buttons — identical chrome,
+             identical height; navigation happens in the handler. -->
+        <template v-if="canManage">
+          <Button
+            size="sm"
+            variant="outline"
+            @click="navigateTo(`/trips/${tripId}/expenses/${expenseId}/edit`)"
+          >
+            Edit
+          </Button>
+          <Button size="sm" variant="outline" class="text-destructive" @click="deleteOpen = true">
+            Delete
+          </Button>
+        </template>
       </div>
     </div>
 
