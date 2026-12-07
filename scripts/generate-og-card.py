@@ -13,8 +13,9 @@ Design notes (kept in sync with the landing story, D39):
     oklch(0.945 0.02 210)) with the scenery island tint
     (`--lnd-island`, oklch(0.84 0.05 130)) as a soft arc — the card reads
     as a page of the landing page itself;
-  * the app icon (`public/icons/icon-512.png`, emerald-700 #047857
-    rounded square, white glyph) is the brand mark;
+  * the app icon (`public/icons/icon-512.png` — the owner's v2-14-15
+    turtle/compass mark, white on the emerald-teal gradient tile) is the
+    brand mark;
   * the wordmark + tagline mirror the hero H1 ("Group travel, sorted."),
     the feature line mirrors the manifest description, and the domain is
     the production host (pasyalph.com).

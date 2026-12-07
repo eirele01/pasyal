@@ -538,7 +538,7 @@ hourly update check.
 │   ├── plugins/supabase.ts       # shared supabase-js client + session sync
 │   └── types/database.types.ts   # typed schema + RPC signatures (regenerate with supabase gen types)
 ├── public/
-│   └── icons/                    # PWA icons: 192/512/maskable/apple-touch (FR-PWA-01)
+│   └── icons/                    # PWA icons: svg master/64/192/512/maskable/apple-touch (FR-PWA-01)
 ├── server/
 │   └── api/places/search.get.ts  # place-search proxy: cache + rate limit, geocoder key server-side (FR-MAP-03)
 ├── supabase/

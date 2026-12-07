@@ -62,15 +62,48 @@ async function signOut() {
         <div class="mx-auto flex h-14 w-full max-w-5xl items-center justify-between gap-3 px-4">
         <div class="flex min-w-0 items-center gap-3">
           <NuxtLink to="/" class="flex items-center gap-2 font-semibold tracking-tight">
+            <!-- v2-14-15: the header mark is the owner's new app icon — the
+                 turtle/compass glyph from the master SVG (public/icons/icon.svg),
+                 scaled into a 24-unit viewBox (512 → 24, optical 1.25× + a
+                 compensating translate so the mark's center sits at the box
+                 center, exactly the master icon's placement). The tile stays
+                 the app's ONE accent (bg-primary) in both schemes, so the
+                 in-app mark reads as a small cut of the home-screen icon. -->
             <span
               class="bg-primary text-primary-foreground flex size-7 items-center justify-center rounded-lg shadow-[inset_0_1px_0_0_var(--btn-sheen)]"
             >
-              <svg viewBox="0 0 24 24" fill="currentColor" class="size-4" aria-hidden="true">
-                <path
-                  fill-rule="evenodd"
-                  d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7Zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z"
-                  clip-rule="evenodd"
-                />
+              <svg viewBox="0 0 24 24" fill="none" class="size-5" aria-hidden="true">
+                <g
+                  transform="translate(-2.88 -3.06) scale(0.05859375) rotate(45 256 256) translate(0 -22)"
+                  fill="currentColor"
+                >
+                  <path
+                    d="M 256 92 C 276 92, 286 108, 282 128 C 278 142, 268 149, 256 149 C 244 149, 234 142, 230 128 C 226 108, 236 92, 256 92 Z"
+                  />
+                  <path
+                    d="M 202 160 C 162 158, 122 192, 118 242 C 116 262, 122 276, 130 276 C 140 274, 146 244, 158 208 C 170 182, 206 172, 206 164 C 206 161, 204 160, 202 160 Z"
+                  />
+                  <path
+                    d="M 310 160 C 350 158, 390 192, 394 242 C 396 262, 390 276, 382 276 C 372 274, 366 244, 354 208 C 342 182, 306 172, 306 164 C 306 161, 308 160, 310 160 Z"
+                  />
+                  <path
+                    d="M 172 342 C 160 358, 156 380, 160 392 C 164 400, 178 398, 194 384 C 202 376, 198 368, 186 356 C 178 348, 176 338, 172 342 Z"
+                  />
+                  <path
+                    d="M 340 342 C 352 358, 356 380, 352 392 C 348 400, 334 398, 318 384 C 310 376, 314 368, 326 356 C 334 348, 336 338, 340 342 Z"
+                  />
+                  <path
+                    d="M 178 252 A 78 74 0 1 1 334 252 C 334 306, 276 374, 256 374 C 236 374, 178 306, 178 252 Z"
+                    stroke="currentColor"
+                    stroke-width="34"
+                    stroke-linejoin="round"
+                    fill="none"
+                  />
+                  <path
+                    fill-rule="evenodd"
+                    d="M 256 208 L 292 274 L 256 340 L 220 274 Z M 256 263 A 11 11 0 1 0 256 285 A 11 11 0 1 0 256 263 Z"
+                  />
+                </g>
               </svg>
             </span>
             Pasyal

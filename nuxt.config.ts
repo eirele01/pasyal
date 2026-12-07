@@ -222,6 +222,13 @@ export default defineNuxtConfig({
       ],
       link: [
         { rel: 'icon', href: '/icons/icon-64.png' },
+        // v2-14-15 (owner's new icon): the master is an SVG — also serve it
+        // as the favicon. Engines that draw SVG favicons (Chromium,
+        // Firefox) get the turtle/compass mark crisp at every tab and dock
+        // size; Safari, which does not, falls back to the 64px PNG above.
+        // Order matters: Chromium keeps the LAST rel=icon entry, so the
+        // SVG follows the PNG.
+        { rel: 'icon', type: 'image/svg+xml', href: '/icons/icon.svg' },
         { rel: 'apple-touch-icon', href: '/icons/apple-touch-icon.png' },
         // v2.6.2 (D33): the link Chrome/Edge use to discover the PWA
         // manifest — without it the browser never fetches the manifest,
