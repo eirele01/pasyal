@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   QUEUE_STORAGE_KEY,
   addToQueue,
+  authStorageKey,
   clearQueueError,
   isNetworkError,
   loadQueue,
@@ -15,6 +16,7 @@ import {
   mergeExpenseOverlays,
   mergeItemOverlays,
   queueSummary,
+  readStoredAuthUser,
   reconstructOfflineTripList,
   removeFromQueue,
   saveQueue,
@@ -519,5 +521,111 @@ describe('mergeItemOverlays', () => {
     // the merge mirroring it) orders by (sort_order, id) — the queue item
     // ties with item-a on sort_order and loses the id tie-break.
     expect(merged.map((i) => i.id)).toEqual(['item-a', 'item-queue-0', 'item-b'])
+  })
+})
+
+// ── v2-14-16: offline session restore (the owner's sleep-then-offline report)
+
+describe('authStorageKey', () => {
+  it('mirrors supabase-js\'s default sb-<ref>-auth-token derivation', () => {
+    expect(authStorageKey('https://foiltfxiazkfdzuwbvio.supabase.co')).toBe(
+      'sb-foiltfxiazkfdzuwbvio-auth-token',
+    )
+  })
+
+  it('uses the first hostname segment only, like the client', () => {
+    expect(authStorageKey('https://abc123def.supabase.co')).toBe('sb-abc123def-auth-token')
+  })
+
+  it('falls back to a harmless key for a malformed URL', () => {
+    expect(authStorageKey('not a url')).toBe('sb--auth-token')
+  })
+})
+
+describe('readStoredAuthUser', () => {
+  const URL_ = 'https://foiltfxiazkfdzuwbvio.supabase.co'
+  const KEY = 'sb-foiltfxiazkfdzuwbvio-auth-token'
+  const storedUser = {
+    id: '00000000-0000-4000-8000-0000000000e1',
+    email: 'ana@pasyal.test',
+    aud: 'authenticated',
+    role: 'authenticated',
+    user_metadata: { display_name: 'Ana Traveler' },
+  }
+
+  it('restores the user embedded in the stored session, whatever the token expiry', () => {
+    const storage = fakeStorage()
+    // expires_at one hour in the past — the owner's "slept overnight" case:
+    // the session is still stored (and refreshable when online), it is only
+    // expired, which is exactly the state the plugin must bridge offline.
+    storage.setItem(
+      KEY,
+      JSON.stringify({
+        access_token: 'at',
+        refresh_token: 'rt',
+        expires_at: Math.floor(Date.now() / 1000) - 3600,
+        user: storedUser,
+      }),
+    )
+    const restored = readStoredAuthUser(storage, URL_)
+    expect(restored).toEqual(storedUser)
+    expect(restored?.id).toBe(storedUser.id)
+    expect(restored?.email).toBe(storedUser.email)
+  })
+
+  it('falls back to the split <key>-user slot when the session has no embedded user', () => {
+    const storage = fakeStorage()
+    storage.setItem(
+      KEY,
+      JSON.stringify({ access_token: 'at', refresh_token: 'rt', expires_at: 9999999999 }),
+    )
+    storage.setItem(`${KEY}-user`, JSON.stringify({ user: storedUser }))
+    expect(readStoredAuthUser(storage, URL_)).toEqual(storedUser)
+  })
+
+  it('returns null for an empty storage (a genuine signed-out device)', () => {
+    expect(readStoredAuthUser(fakeStorage(), URL_)).toBeNull()
+  })
+
+  it('returns null when the slot holds garbage (corrupt JSON)', () => {
+    const storage = fakeStorage()
+    storage.setItem(KEY, '{not json')
+    expect(readStoredAuthUser(storage, URL_)).toBeNull()
+  })
+
+  it('returns null when the payload is not a session (no refresh token)', () => {
+    const storage = fakeStorage()
+    storage.setItem(
+      KEY,
+      JSON.stringify({ access_token: 'at', user: storedUser }),
+    )
+    expect(readStoredAuthUser(storage, URL_)).toBeNull()
+  })
+
+  it('returns null when the session carries no usable user object', () => {
+    const storage = fakeStorage()
+    storage.setItem(
+      KEY,
+      JSON.stringify({ access_token: 'at', refresh_token: 'rt', user: null }),
+    )
+    expect(readStoredAuthUser(storage, URL_)).toBeNull()
+  })
+
+  it('returns null when the stored user has no id (foreign shape)', () => {
+    const storage = fakeStorage()
+    storage.setItem(
+      KEY,
+      JSON.stringify({ access_token: 'at', refresh_token: 'rt', user: { email: 'x' } }),
+    )
+    expect(readStoredAuthUser(storage, URL_)).toBeNull()
+  })
+
+  it('reads the slot derived from the given URL, not another project\'s', () => {
+    const storage = fakeStorage()
+    storage.setItem(
+      'sb-otherproject-auth-token',
+      JSON.stringify({ access_token: 'at', refresh_token: 'rt', user: storedUser }),
+    )
+    expect(readStoredAuthUser(storage, URL_)).toBeNull()
   })
 })

@@ -480,6 +480,107 @@ export function mergeItemOverlays(
   )
 }
 
+// ── Offline session restore (v2-14-16) ──────────────────────────────────
+
+/**
+ * The subset of the stored Supabase user the app reads (`id` drives the
+ * offline trips reconstruction and RLS-scoped reads; `email` is the header
+ * label). The full profile is kept verbatim via the index signature — the
+ * stored JSON is the server's own User object, so callers can cast it.
+ */
+export interface StoredAuthUser {
+  id: string
+  email?: string | null
+  [key: string]: unknown
+}
+
+/** Structural shape of the session auth-js persists (fields we rely on). */
+interface StoredAuthSession {
+  access_token?: unknown
+  refresh_token?: unknown
+  expires_at?: unknown
+  user?: unknown
+}
+
+/**
+ * The localStorage key supabase-js persists the session under — mirrored
+ * from its own default derivation (`sb-<ref>-auth-token`, ref = the first
+ * hostname segment of the Supabase URL) so the app reads exactly the slot
+ * the auth client writes, without importing the client to ask.
+ */
+export function authStorageKey(supabaseUrl: string): string {
+  try {
+    const ref = new URL(supabaseUrl).hostname.split('.')[0]
+    return `sb-${ref}-auth-token`
+  } catch {
+    // Malformed URL — derive nothing usable; reads then simply miss.
+    return 'sb--auth-token'
+  }
+}
+
+function isStoredUser(value: unknown): value is StoredAuthUser {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as StoredAuthUser).id === 'string' &&
+    (value as StoredAuthUser).id.length > 0
+  )
+}
+
+/**
+ * Reads the persisted Supabase session straight from storage — no network,
+ * no token refresh, no auth client involved — and returns its user, or null
+ * when nothing structurally valid is stored.
+ *
+ * Why this exists (the owner's 2026-12-08 report): used online yesterday,
+ * opened offline today → signed out, "Sign in" only. supabase-js keeps the
+ * session in localStorage but refuses to *surface* it once the (1-hour)
+ * access token has expired and the refresh call fails — and offline it
+ * always fails — so `getSession()` and the `INITIAL_SESSION` event report
+ * "no session" while the session sits intact in storage (which is why the
+ * app "refreshes as logged in" the moment data returns). Reading the slot
+ * directly bridges that gap: offline reads never need a live token anyway
+ * (snapshots and the write queue carry the offline mode), and a genuine
+ * sign-out empties the slot first, so it can never resurrect a signed-out
+ * user.
+ *
+ * The user comes from the session JSON's embedded `user` field (the app
+ * does not enable split user storage); the `<key>-user` slot auth-js also
+ * maintains is read as the fallback for installations that used it.
+ */
+export function readStoredAuthUser(
+  storage: OfflineStorage,
+  supabaseUrl: string,
+): StoredAuthUser | null {
+  try {
+    const key = authStorageKey(supabaseUrl)
+    const raw = storage.getItem(key)
+    if (!raw) return null
+    const session = JSON.parse(raw) as StoredAuthSession
+    // A session worth restoring carries the token pair; anything else
+    // (partial writes, foreign formats) is treated as absent.
+    if (
+      typeof session?.access_token !== 'string' ||
+      typeof session?.refresh_token !== 'string' ||
+      !session.access_token ||
+      !session.refresh_token
+    ) {
+      return null
+    }
+    if (isStoredUser(session.user)) return session.user
+    // Split-storage fallback: auth-js keeps the user under `<key>-user`.
+    const splitRaw = storage.getItem(`${key}-user`)
+    if (splitRaw) {
+      const parsed = JSON.parse(splitRaw) as { user?: unknown }
+      if (isStoredUser(parsed?.user)) return parsed.user
+    }
+    return null
+  } catch {
+    // Corrupt JSON or unavailable storage → nothing to restore from.
+    return null
+  }
+}
+
 // ── Offline-guard for online-only actions ──────────────────────────────
 
 /** Message shown when an online-only action is attempted offline. */

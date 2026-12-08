@@ -6,7 +6,7 @@ itinerary and live location). Source of truth for requirements:
 substitute. This file is updated at the end of every milestone and read
 before starting the next one.
 
-Last updated: **2026-12-07 — v2-14-15 delivered (`pasyal-v2-14-15.zip`): the owner's new app icon — the white turtle/compass mark on the emerald-teal gradient tile — now lives on every icon surface, and nothing else changed. (1) The master SVG is served as `public/icons/icon.svg` and linked as the favicon after the 64px PNG, so Chromium/Firefox get the mark crisp at every tab size while Safari falls back to the PNG; the SW precaches it. (2) The PNG set is regenerated from the master: 64/192/512 keep the rounded tile exactly as drawn; maskable-512 and the 180px apple-touch-icon drop rx=118 per the master's own comment (full-bleed; the mark sits well inside the safe zone); manifest entries and theme_color untouched. (3) The header logo's old pin glyph is replaced by the turtle/compass glyph from the same paths (512→24 viewBox, optical 1.25× with a compensating translate — the first cut sat 3 units off-center with a flipper 0.6 units from the box edge, caught by the 8× review loop and fixed; the rendered mark now centers +0.23%; shell-ring stroke 34 keeps the old pin's visual weight; the tile stays bg-primary, the app's ONE accent, near-white/emerald-950 on emerald-700/600 exactly the token pair the old pin used too). (4) The OG card regenerated with the new icon-512. (5) README tree line lists the svg master. Gates: lint 0 · typecheck 0 · vitest 259 passed/52 skipped (unchanged) · build green · budget 173.4/300 KB (+0.4) · mocked Playwright 71 passed + 10 env-gated (browser cache wiped by the recycle — chromium reinstalled first). `scripts/visual-v21415.mjs` light+dark desktop+phone + 8× zoom: 11/11 objective checks + VLM sign-off in both schemes. Diff vs the v2-14-14 zip = app.vue + nuxt.config.ts (1 link) + README (1 line) + generate-og-card.py (comment) + visual-v21415.mjs (new) + public/icons (5 PNGs + icon.svg) + og-card.png + this doc. No migration — the v2-14-14 `supabase db push` is still the open owner action.**
+Last updated: **2026-12-08 — v2-14-16 delivered (`pasyal-v2-14-16.zip`): offline mode keeps you signed in — the owner's report ("used it online yesterday and logged in; opened it today offline: logged out, only create/sign-in, no trips; turning data on refreshes me back in") closed at the source. Root cause: supabase-js (2.119) keeps the session in localStorage but refuses to SURFACE it once the 1-hour access token has expired and the refresh call fails — and offline it always fails — so `getSession()` and the `INITIAL_SESSION` event both reported "no session"; the old plugin then set the user to null → signed-out header, auth middleware redirects → "i only see create and sign in". The session itself stays stored (a retryable network failure never removes it), which is exactly why data-on auto-refreshed the app back in. Fix (three pieces, no auth library patch): (1) `app/plugins/supabase.ts` — while offline the plugin never asks the auth client for the session (that call also blocked boot in a ~30 s refresh-retry marathon); the user is restored straight from the persisted session JSON; lie-fi (online-claimed, dead network → `isNetworkError` on the getSession error) takes the same restore; (2) the `onAuthStateChange` guard — events with a live session always win; null-session events (the offline INITIAL_SESSION, SIGNED_OUT) keep the user only while the session slot still holds a structurally valid session — genuine sign-outs empty the slot BEFORE notifying, so they (and dead refresh tokens) still land as user = null, and no signed-out device can be fabricated a user; (3) new pure helpers in `app/lib/offline.ts` — `authStorageKey` (mirrors supabase-js's own `sb-<ref>-auth-token` key derivation) and `readStoredAuthUser` (token-pair + user.id structural validation, the split `-user` slot fallback, corrupt/foreign payloads → null). Offline reads never need a live token — snapshots and the write queue carry the offline mode; the moment the connection returns, the auth client's own auto-refresh delivers the live session (TOKEN_REFRESHED). Gates: lint 0 · typecheck 0 · vitest 270 passed/52 skipped (259 + 11 new: key derivation + restore matrix) · build green · budget 173.6/300 KB (+0.2) · mocked Playwright 71 passed + 10 env-gated (unchanged — the suites boot online, so the offline boot path is proven by the new dedicated script; Playwright's browser cache was again wiped by the sandbox recycle — chromium reinstalled first). `scripts/verify-offline-auth-v21416.mjs` — the owner's exact timeline against the real production build + real service worker, 16/16: yesterday online (route-mocked Supabase) → the night ages the token expired → today offline: /trips reload stays signed in, trip + stale banner render from the snapshot, boot 148 ms (no marathon); fresh offline open of the precached landing: signed in, 260 ms; data back on: signed in, live list, no stale banner; control (no stored session) offline: Sign in shows — no fabricated user; origin server SIGKILLed + offline: the SW shell still serves a signed-in header. Diff vs the v2-14-15 zip = `app/plugins/supabase.ts` + `app/lib/offline.ts` + `tests/unit/offline.spec.ts` + `scripts/verify-offline-auth-v21416.mjs` (new) + `project-state.md` + `offline-mode-state.md`. No migration — the v2-14-14 `supabase db push` is still the open owner action.**
 ---
 
 ## Milestones (SPEC §14.2)
@@ -54,6 +54,119 @@ Last updated: **2026-12-07 — v2-14-15 delivered (`pasyal-v2-14-15.zip`): the o
 | **v2-14-3 — Balances: one recording surface, whole-pair attribution, payer-or-owner recording (2026-12-05, owner-reported)** | **The owner's three findings traced to one root cause: payments recorded without an expense link (the Settle-up card's and the modal buttons' default) reduced the pairwise totals but were invisible to every per-expense view, so the modal's row total (₱100) disagreed with its expense list (3 × ₱100), paid expenses stayed listed, and re-paying them double-counted. Fixed: (1) the Settle-up card is REMOVED (owner's proposal) — recording = the Net-balances modal rows + the expenses list per-expense buttons + one generic "Record a payment" entry on the always-rendered Payments card (FR-SET-03 entry preserved; §6.5 list and FR-SET-07 share no longer render — owner-directed spec deviations, engine functions stay exported and unit-pinned); (2) whole-pair attribution in `expenseDebtOptions` (linked payments first, then the pair's general payments in display order; options always sum to the pair's remaining pairwise debt; fully-covered expenses drop out) and `expenseOutstandingMap` replacing `expenseOutstandingForMember` for the expenses list, so the per-row buttons retire under general payments too; (3) payer-or-owner recording — the record dialog's From picker is locked to the signed-in member for non-owners, modal Record buttons appear only where the viewer is the payer or the owner (recipient stays confirm-only, FR-SET-04); DB insert policy deliberately unchanged (no new migration). No migration, no RLS, no other route touched** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 231 passed/52 skipped (228 + 3 net new engine tests) · build green · budget 172.6/300 KB (±0.0) · mocked Playwright 62 passed + 10 env-gated (60 + 2 new specs: the attribution scenario and the non-owner gating; e2e-02's env-gated settle-up block drills the modal now) · tree restored from download/pasyal-v2-14-2.zip (sandbox recycle) and diff-verified before the work · diff vs the v2-14-2 zip = balances.vue + expenses/index.vue + settleup.ts + settleup.spec.ts + pages.spec.ts + e2e-02.spec.ts + scripts/visual-v2143.mjs + this doc · owner action open from v2-14-1: `supabase db push`** |
 | **v2-14-4 — Balances: the payment purpose is required + a multi-select with auto-total (2026-12-05, owner-reported)** | **The owner's ask: make "What's it for?" required because a general settle-up left the other expenses listed as unsettled, and turn it into a multi-select dropdown that totals into the Amount field; the Note placeholder becomes "Reference Transaction". Delivered: the single-select (and its "General settle-up" option) is replaced by a checkbox-dropdown of every expense still owed between From → To (Select all / Clear; live trigger summary), the Amount auto-totals the selection and turns read-only, and submitting empty while something is outstanding is refused with the owner's rationale in the copy. The insert writes ONE row per selected expense (single expense_id column = several rows), each with its exact link and amount — settled expenses leave every list immediately. Refinement: a pair with NOTHING outstanding still records a general payment (FR-SET-03 entry); pair-row Record buttons preselect the pair; the "Pay your share" prefill selects its single expense. Note: per-expense PARTIAL amounts are no longer reachable from this dialog — a partial payment is a subset selection (a deliberate follow-up if wanted). Engine/DB untouched — no migration, no RLS** | ✅ **Delivered** | **lint 0 · typecheck 0 · vitest 231 passed/52 skipped (unchanged) · build green · budget 172.6/300 KB (±0.0) · mocked Playwright 63 passed + 10 env-gated (62 + 1 new: the two-expenses-one-pair multi-select scenario; the v2-14-1/v2-14-2 regression tests re-homed: purpose-picking via the dropdown, the no-purpose insert via a genuinely no-debt pair Ella→Ben; the settlements mock accepts array bodies and hands out unique ids) · diff vs the v2-14-3 zip = balances.vue + pages.spec.ts + scripts/visual-v2144.mjs (new) + a one-line lint fix in scripts/visual-v2143.mjs + this doc · owner action open from v2-14-1: `supabase db push`** |
 | M7 Demo and pilot readiness | Seed data, demo script, privacy pages, pilots | ⬜ Not started | SC-01 |
+
+---
+
+## Current state — v2-14-16 (Offline mode keeps you signed in — the sleep-then-offline report closed at the source, 2026-12-08)
+
+The owner's brief (on top of the delivered v2-14-15 baseline): "Base on
+pasyal-v2-14-15, I want to improve some functionality, base on my actual
+usage. Offline Mode: 1. Check the offline mode, scenario: yesterday i
+used it online and login after sleeping, i tried to use it today offline,
+but i cannot see my trips and other information and specially i am logged
+out, i only see create and sign in so i cannot use the app any further.
+but when turned on the data internet, it will refresh as logged in and i
+now see my trips. remember to focus only on what task i gave you. update
+the project state after. name the latest zip file with
+pasyal-v2-14-16.zip"
+
+### The root cause (read out of the installed supabase-js 2.119 source)
+
+The session is NOT lost offline — it stays intact in localStorage under
+`sb-<ref>-auth-token` (a retryable refresh failure never removes it).
+What breaks is *surfacing* it: once the 1-hour access token has expired
+and the refresh call fails (offline it always fails), auth-js's
+`__loadSession()` returns `session: null` — its stored-token fallback
+only credits a token still inside its real expiry — so
+`supabase.auth.getSession()` AND the `INITIAL_SESSION` auth event both
+report "no session". The old plugin set `user.value = null` on both
+paths → the signed-out header ("Sign in" / "Sign up"), the auth
+middleware redirecting every protected route → the owner's "i only see
+create and sign in so i cannot use the app any further". Turning data
+back on auto-refreshed the still-stored session (TOKEN_REFRESHED) →
+"it will refresh as logged in and i now see my trips" — the exact
+recovery the report describes. A second cost of the same code path: the
+old boot `await supabase.auth.getSession()` offline runs a ~30-second
+refresh-retry marathon (bounded by the auto-refresh tick) before the
+app renders at all.
+
+### The fix (app-level, three pieces — the auth library is untouched)
+
+1. **`app/plugins/supabase.ts` (client)** — while offline the plugin
+   never asks the auth client for the session; the user is restored
+   straight from the persisted session JSON (no network, no refresh
+   attempt, instant boot). The lie-fi case (the browser claims online
+   but the network is dead: `getSession()` returns a transport error)
+   takes the same restore through the existing `isNetworkError`
+   classifier. Online boots keep the exact previous behavior.
+2. **The `onAuthStateChange` guard** — events that carry a live session
+   (SIGNED_IN, TOKEN_REFRESHED, USER_UPDATED, the online
+   INITIAL_SESSION) always win over the restore. Events that carry a
+   null session (the offline `INITIAL_SESSION` after a failed refresh,
+   `SIGNED_OUT`) keep the user ONLY while the session slot still holds
+   a structurally valid session — every genuine sign-out path empties
+   the slot BEFORE notifying (verified in the auth-js source:
+   `_removeSession` runs before the event), so real sign-outs and dead
+   refresh tokens still land as `user = null`, and no signed-out
+   device can be fabricated a user.
+3. **New pure helpers in `app/lib/offline.ts`** (framework-independent,
+   unit-tested like the rest of the file):
+   `authStorageKey(supabaseUrl)` mirrors supabase-js's own
+   `sb-<ref>-auth-token` key derivation (first hostname segment of the
+   Supabase URL) so the app reads exactly the slot the auth client
+   writes; `readStoredAuthUser(storage, supabaseUrl)` validates the
+   payload structurally (token pair + `user.id`; the split
+   `<key>-user` slot is read as the fallback for split-storage
+   installations) and returns null for corrupt, partial, foreign or
+   empty storage.
+
+Why this is safe: an offline session never needs a live access token —
+offline reads come from the FR-PWA-03 snapshots, offline writes through
+the FR-PWA-04 queue, and the user id is what drives the v2.11 offline
+trips reconstruction and the display name. The moment the connection
+returns, the auth client's own auto-refresh ticker delivers the live
+session (TOKEN_REFRESHED → the guard applies it). The
+`offline-mode-state.md` audit's §1 line "a signed-in user stays signed
+in offline" is now actually true for the overnight-expiry case; §9's
+open recommendation list is unchanged otherwise (the auth-pages offline
+copy suggestion predates this and stays open).
+
+### Verification
+
+* **Unit (vitest, +11 → 270 passed / 52 skipped)**: the
+  `authStorageKey` derivation (real URL, first-segment rule, malformed
+  URL fallback) and the `readStoredAuthUser` matrix — the embedded user
+  restored whatever the token expiry (the owner's overnight case), the
+  split `-user` slot fallback, empty storage (a genuine signed-out
+  device → null), corrupt JSON, a payload without a refresh token, a
+  user without an id, and another project's key never read.
+* **`scripts/verify-offline-auth-v21416.mjs`** — the owner's exact
+  timeline against the REAL production build (`.output`) and the REAL
+  service worker, 16/16 objective checks: yesterday online
+  (route-mocked Supabase, snapshot + navigation cache warm) → the
+  night ages the stored token to one hour expired → today offline:
+  `/trips` reload stays signed in (Sign out visible, no Sign-in link),
+  the trip row + stale banner render from the snapshot, boot 148 ms
+  (no marathon); a fresh offline open of the precached landing: signed
+  in, 260 ms; "data internet" back on: still signed in, live list, no
+  stale banner; control — a genuinely signed-out device offline: Sign
+  in shows, no fabricated user; the origin server SIGKILLed + offline:
+  the SW shell still serves a signed-in header.
+* **Gates re-run on the final tree**: lint 0 · typecheck 0 · vitest 270
+  passed / 52 skipped · build green · budget 173.6/300 KB (+0.2) ·
+  mocked Playwright 71 passed + 10 env-gated (the suites boot online
+  and only then go offline, so the offline-boot path is covered by the
+  dedicated script instead; the sandbox recycle again wiped the
+  Playwright browser cache — chromium reinstalled first).
+
+The tree was restored from `download/pasyal-v2-14-15.zip` and
+diff-verified to zero drift before the work. Diff vs the v2-14-15 zip =
+`app/plugins/supabase.ts` + `app/lib/offline.ts` +
+`tests/unit/offline.spec.ts` + `scripts/verify-offline-auth-v21416.mjs`
+(new) + `project-state.md` + `offline-mode-state.md`.
+
+No migration, no DB change — the v2-14-14 `supabase db push` (the
+trip_notes trigger) is still the one open owner action.
 
 ---
 

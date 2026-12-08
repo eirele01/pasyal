@@ -1,15 +1,15 @@
 # Pasyal — Offline Mode State
 
 Audit of the app's offline behavior, produced 2026-11-15 from the
-delivered **v2.8** tree (`pasyal-v2-8.zip`, D37), and **updated
-2026-11-19 for v2.11** after the owner's first real offline session
-(sections marked **[v2.11]** below). Documentation only unless a
-**[v2.11]** note says code changed — the v2.11 changes are the two the
-owner reported: the offline trips list (a template bug had been
-suppressing the list under the banner since M5 — fixed, plus a
-reconstruction fallback and an app-start warm) and the Balances page
-(now snapshotted like every other tab; the raw "TypeError: Failed to
-fetch" can no longer appear). Every claim below is grounded in a file in
+delivered **v2.8** tree (`pasyal-v2-8.zip`, D37), **updated 2026-11-19
+for v2.11** after the owner's first real offline session, and **updated
+2026-12-08 for v2-14-16** after the owner's sleep-then-offline report
+(sections marked **[v2.11]** / **[v2-14-16]** below). Documentation only
+unless a marked note says code changed — the v2.11 changes are the two
+the owner reported (the offline trips list and the Balances snapshot);
+the **[v2-14-16]** change is the third the owner reported: offline sign-in
+is now restored from the persisted session when the access token expired
+overnight (previously the app booted signed-out — see §1). Every claim below is grounded in a file in
 the tree; references are given so each line can be re-checked.
 
 Related documents: [`project-state.md`](project-state.md) (status,
@@ -28,12 +28,34 @@ Yes — as a *read-mostly PWA with a queued-write path*, exactly as SPEC
 | Question | Answer |
 |---|---|
 | Does the app open offline (installed or in the tab)? | Yes. The service worker serves the precached app shell; the landing page is prerendered and always available (FR-PWA-02). |
-| Can a signed-in user stay signed in offline? | Yes. The Supabase session lives in `localStorage`; restoring it needs no network. |
+| Can a signed-in user stay signed in offline? | Yes. The Supabase session lives in `localStorage`; restoring it needs no network. **[v2-14-16]** Including after the access token expired overnight — the app now restores the session from storage directly (previously supabase-js refused to surface it and the app booted signed-out; see below). |
 | Can trips / expenses / itinerary / balances / summary be READ offline? | Yes — from per-screen `localStorage` snapshots, each clearly banner-marked "possibly outdated" (FR-PWA-03). **[v2.11]** Balances is now snapshotted like the rest (it was the last unsnapshotted screen), and the trips list has a second chance: if its own snapshot is missing, the index is rebuilt from the per-trip snapshots already on the device. Only screens never viewed online show a "reconnect to load" empty state. |
 | Can anything be WRITTEN offline? | Yes, two kinds: expense create/edit and itinerary item add/edit are queued locally, appear instantly as pending cards, and sync exactly once on reconnect (FR-PWA-04, FR-EXP-13). |
 | What is NOT possible offline? | Destructive/atomic actions (expense delete, itinerary delete/reorder/day ops, settle-up, trip create/join, profile edits), any authentication, live location of other members, place search, and fresh map tiles outside the cache. Each fails with a visible message, never a silent break (§10.2). |
 
 **"What will happen?" — the two transitions:**
+
+**[v2-14-16] The overnight case (the owner's 2026-12-08 report).** "Used
+it online yesterday and logged in; opened it today offline: logged out,
+only create/sign-in, no trips; turning data on refreshes me back in."
+Root cause: the session stays stored (a retryable refresh failure never
+removes it), but supabase-js's `getSession()` / `INITIAL_SESSION` report
+`session: null` once the 1-hour access token is expired and the refresh
+fails — offline it always fails — so the old plugin set the user to null
+(→ signed-out header, auth middleware redirects) until data returned and
+the auto-refresh recovered it. Fix in `app/plugins/supabase.ts` (client):
+while offline (or lie-fi, via the transport-error classifier) the plugin
+restores the user straight from the stored session JSON — new pure
+helpers `authStorageKey` + `readStoredAuthUser` in `app/lib/offline.ts`
+mirror supabase-js's `sb-<ref>-auth-token` slot and validate the payload
+structurally — and `onAuthStateChange` keeps the restored user through
+null-session events only while the session slot still holds a valid
+session (a genuine sign-out empties the slot first, so it still signs
+out). Offline boots are also no longer blocked on the ~30 s
+refresh-retry marathon `getSession()` used to run. Verified against the
+real production build + SW: `scripts/verify-offline-auth-v21416.mjs`
+(16/16 — the exact yesterday/night/today/data-on timeline plus the
+signed-out control), plus 11 unit tests (the restore matrix).
 
 * **Online → offline** (airplane mode mid-use): an amber **Offline** badge
   appears in the header immediately; screens fall back to their snapshots
@@ -253,8 +275,7 @@ offline error page (accepted amendment, §2.1).
 
 ## 6. What the test suite proves (current baselines)
 
-* **Unit** (`tests/unit/offline.spec.ts`, inside the **[v2.11]** 211
-  green): queue round-trips, corrupt-JSON tolerance, malformed-entry
+* **Unit** (`tests/unit/offline.spec.ts`, **[v2-14-16]** 270 green): queue round-trips, corrupt-JSON tolerance, malformed-entry
   dropping, order-preserving error marking, snapshot save/read/keys
   (incl. the `balances` kind), quota survival, the `isNetworkError`
   true/false matrix (transport vs
@@ -275,7 +296,14 @@ offline error page (accepted amendment, §2.1).
   its snapshot offline, the no-snapshot balances state is the friendly
   message + Try again (never `TypeError` / `Failed to fetch`), and an
   offline record attempt is refused with `OFFLINE_BLOCKED_MESSAGE`
-  without opening the dialog. (Route mocks still fulfill under network
+  without opening the dialog. **[v2-14-16]** The offline auth-session
+  restore is covered outside this suite (these suites boot online, so
+  the offline-boot path needs its own harness —
+  `scripts/verify-offline-auth-v21416.mjs`, below), and by the 11 new
+  unit tests: the `authStorageKey` derivation and the
+  `readStoredAuthUser` matrix (embedded user restored whatever the
+  token expiry, split `-user` slot fallback, corrupt/partial/foreign/
+  empty storage → null). (Route mocks still fulfill under network
   emulation, so the offline *state* is driven by the real `offline`
   events while the sync path is asserted against mocks.)
 * **[v2.11] Production-build offline verification**: a dedicated
@@ -285,6 +313,18 @@ offline error page (accepted amendment, §2.1).
   rebuild, the honest empty state, the balances restore, the friendly
   no-snapshot state and the offline record refusal — all pass, zero raw
   transport errors on screen.
+* **[v2-14-16] Production-build offline-auth verification**
+  (`scripts/verify-offline-auth-v21416.mjs`, 16 checks): the owner's
+  exact timeline against the real `.output` server + the real service
+  worker — yesterday online (route-mocked Supabase; snapshot +
+  navigation cache warm), the stored token aged to one hour expired,
+  then today offline: the `/trips` reload stays signed in with the
+  trip + stale banner from the snapshot and a ~150 ms boot (no
+  refresh marathon); a fresh offline open of the precached landing is
+  signed in and fast; data back on: signed in, live list, no stale
+  banner; a signed-out device (no stored session) offline still shows
+  Sign in — no fabricated user; and with the origin server killed
+  outright, the SW shell still serves a signed-in header.
 * **Env-gated E2E-08** (`tests/e2e/e2e-08.spec.ts`, one of the 10 that
   skip without `SUPABASE_KEY`): the full offline→reconnect story against
   a **real** Supabase project — add offline, reconnect, verify sync and
