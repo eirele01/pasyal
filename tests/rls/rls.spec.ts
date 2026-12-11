@@ -146,12 +146,14 @@ describe.skipIf(!CAN_RUN)('RLS integration (members allowed, non-members denied)
     expect(memberError).toBeNull()
     aliceMemberId = member!.id
 
-    const { count } = await alice.from('trips').select('*', { count: 'exact', head: true })
+    // v2-14-17: explicit columns — star-selects on trips fail after the
+    // invite_code column revoke (the TRIP_COLUMNS audit).
+    const { count } = await alice.from('trips').select('id', { count: 'exact', head: true })
     expect(count).toBe(1)
   })
 
   it('denies the non-member read access (NFR-SEC-03, denied case)', async () => {
-    const { count } = await bob.from('trips').select('*', { count: 'exact', head: true })
+    const { count } = await bob.from('trips').select('id', { count: 'exact', head: true })
     expect(count).toBe(0)
 
     const { count: memberCount } = await bob
@@ -352,8 +354,9 @@ describe.skipIf(!CAN_RUN)('RLS integration — M1 trips and members', () => {
     expect(members![0].role).toBe('owner')
     expect(members![0].user_id).toBe(anaId)
 
-    const { data: trip } = await ana.from('trips').select('invite_code').eq('id', m1TripId).single()
-    inviteCode = trip!.invite_code
+    // v2-14-17 §3.1: the code is owner-only — fetched through the RPC.
+    const { data: code } = await ana.rpc('get_trip_invite_code', { p_trip_id: m1TripId })
+    inviteCode = code!
   })
 
   it('create_trip re-validates dates and currency server-side (FR-TRIP-01/02, NFR-SEC-06)', async () => {
@@ -439,7 +442,7 @@ describe.skipIf(!CAN_RUN)('RLS integration — M1 trips and members', () => {
     const { error } = await ben.rpc('leave_trip', { p_trip_id: m1TripId, p_force: false })
     expect(error).toBeNull()
 
-    const { count } = await ben.from('trips').select('*', { count: 'exact', head: true })
+    const { count } = await ben.from('trips').select('id', { count: 'exact', head: true })
     expect(count).toBe(0) // Ben is no longer a member of any trip (NFR-SEC-03)
   })
 
@@ -452,5 +455,217 @@ describe.skipIf(!CAN_RUN)('RLS integration — M1 trips and members', () => {
 
     const { error: joinError } = await ben.rpc('join_trip_by_invite', { p_code: inviteCode })
     expect(joinError?.message).toMatch(/archived/i)
+  })
+})
+
+// ════════════════════════════════════════════════════════════════════════
+// v2-14-17 — Public Trips: the privacy wall, capacity and the queue
+// through the real PostgREST path (plan §6). The full matrix lives in
+// supabase/tests/rls.sql (pgTAP); these prove the headline behaviours
+// end-to-end with real JWTs.
+// ════════════════════════════════════════════════════════════════════════
+
+describe.skipIf(!CAN_RUN)('RLS integration — v2-14-17 Public Trips', () => {
+  let admin: SupabaseClient<Database>
+  let ana: SupabaseClient<Database>
+  let ben: SupabaseClient<Database>
+
+  let anaId = ''
+  let benId = ''
+  let tripId = ''
+
+  beforeAll(async () => {
+    admin = createClient<Database>(SUPABASE_URL, SECRET_KEY, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    })
+
+    const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const anaEmail = `pt-ana-${stamp}@test.pasyal.dev`
+    const benEmail = `pt-ben-${stamp}@test.pasyal.dev`
+
+    const anaResult = await admin.auth.admin.createUser({
+      email: anaEmail,
+      password: TEST_PASSWORD,
+      email_confirm: true,
+      user_metadata: { display_name: 'Ana PT17' },
+    })
+    const benResult = await admin.auth.admin.createUser({
+      email: benEmail,
+      password: TEST_PASSWORD,
+      email_confirm: true,
+      user_metadata: { display_name: 'Ben PT17' },
+    })
+    if (anaResult.error || benResult.error) throw new Error('Could not create the PT17 users.')
+
+    anaId = anaResult.data.user.id
+    benId = benResult.data.user.id
+
+    ana = createClient<Database>(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false } })
+    ben = createClient<Database>(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false } })
+
+    await ana.auth.signInWithPassword({ email: anaEmail, password: TEST_PASSWORD })
+    await ben.auth.signInWithPassword({ email: benEmail, password: TEST_PASSWORD })
+  })
+
+  afterAll(async () => {
+    if (tripId) await admin.from('trips').delete().eq('id', tripId)
+    if (anaId) await admin.auth.admin.deleteUser(anaId)
+    if (benId) await admin.auth.admin.deleteUser(benId)
+  })
+
+  it('publishes with expenses ON and everything else OFF (the wall default)', async () => {
+    const { data: created } = await ana
+      .from('trips')
+      .insert({
+        name: 'PT17 Public Trip',
+        start_date: '2027-04-01',
+        end_date: '2027-04-06',
+        base_currency: 'PHP',
+        owner_id: anaId,
+        is_public: true,
+        public_show_expenses: true,
+        public_max_joiners: 2,
+      })
+      .select('id')
+      .single()
+    expect(created?.id).toBeTruthy()
+    tripId = created!.id
+
+    await ana
+      .from('trip_members')
+      .insert({ trip_id: tripId, user_id: anaId, display_name: 'Ana PT17', role: 'owner' })
+
+    await ana.from('expenses').insert({
+      trip_id: tripId,
+      title: 'Villa deposit',
+      category: 'lodging',
+      expense_date: '2027-04-02',
+      currency: 'PHP',
+      amount_minor: 700000,
+      base_amount_minor: 700000,
+      split_type: 'equal',
+      created_by: anaId,
+    })
+  })
+
+  it('a stranger reads expenses but not the itinerary or member list (toggle matrix)', async () => {
+    const { count: expenses } = await ben
+      .from('expenses')
+      .select('id', { count: 'exact', head: true })
+      .eq('trip_id', tripId)
+    expect(expenses).toBe(1)
+
+    const { count: days } = await ben
+      .from('itinerary_days')
+      .select('id', { count: 'exact', head: true })
+      .eq('trip_id', tripId)
+    expect(days).toBe(0)
+
+    const { count: memberRows } = await ben
+      .from('trip_members')
+      .select('id', { count: 'exact', head: true })
+      .eq('trip_id', tripId)
+    expect(memberRows).toBe(0)
+  })
+
+  it('the invite code is invisible to members; the owner fetches it via RPC (§3.1)', async () => {
+    const { error: starError } = await ana.from('trips').select('*').eq('id', tripId)
+    expect(starError?.message).toMatch(/permission denied/i)
+
+    const { data: code } = await ana.rpc('get_trip_invite_code', { p_trip_id: tripId })
+    expect(code).toBeTruthy()
+  })
+
+  it('a follower joins, and writes stay closed', async () => {
+    const { error: joinError } = await ben.rpc('join_public_trip', { p_trip_id: tripId })
+    expect(joinError).toBeNull()
+
+    const { error: sneaky } = await ben.from('expenses').insert({
+      trip_id: tripId,
+      title: 'Sneaky',
+      expense_date: '2027-04-03',
+      currency: 'PHP',
+      amount_minor: 100,
+      base_amount_minor: 100,
+      split_type: 'equal',
+      created_by: benId,
+    })
+    expect(sneaky?.message).toMatch(/row-level security/i)
+  })
+
+  it('the visitor header carries the directory with readable names (D-PT-10)', async () => {
+    const { data, error } = await ben.rpc('get_public_trip', { p_trip_id: tripId })
+    expect(error).toBeNull()
+    expect(data?.name).toBe('PT17 Public Trip')
+    expect(data?.my_state).toBe('follower')
+    expect(data?.members?.length).toBe(1)
+    expect(data?.members?.[0]?.display_name).toBe('Ana PT17')
+  })
+
+  it('capacity 2 blocks the next joiner (the trigger + the friendly error)', async () => {
+    const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const carolEmail = `pt-carl-${stamp}@test.pasyal.dev`
+    const carol = await admin.auth.admin.createUser({
+      email: carolEmail,
+      password: TEST_PASSWORD,
+      email_confirm: true,
+    })
+    const carolId = carol.data.user?.id
+
+    const carolClient = createClient<Database>(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false } })
+    await carolClient.auth.signInWithPassword({ email: carolEmail, password: TEST_PASSWORD })
+
+    // ben (1/2) + carol (2/2) fill the trip.
+    const { error: carolJoin } = await carolClient.rpc('join_public_trip', { p_trip_id: tripId })
+    expect(carolJoin).toBeNull()
+
+    // A third joiner must be refused.
+    const stamp2 = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const daveEmail = `pt-dave-${stamp2}@test.pasyal.dev`
+    await admin.auth.admin.createUser({ email: daveEmail, password: TEST_PASSWORD, email_confirm: true })
+    const dave = createClient<Database>(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false } })
+    await dave.auth.signInWithPassword({ email: daveEmail, password: TEST_PASSWORD })
+    const { error: daveJoin } = await dave.rpc('join_public_trip', { p_trip_id: tripId })
+    expect(daveJoin?.message).toMatch(/full/i)
+
+    // Cleanup the throwaway accounts.
+    await admin.from('trip_followers').delete().eq('trip_id', tripId).eq('user_id', carolId)
+    await admin.auth.admin.deleteUser(carolId)
+    const daveUser = (await admin.auth.admin.listUsers({ page: 1, perPage: 1000 })).data?.users?.find(
+      (u) => u.email === daveEmail,
+    )
+    if (daveUser) await admin.auth.admin.deleteUser(daveUser.id)
+  })
+
+  it('unpublishing keeps the follower reading, drops the trip from Explore', async () => {
+    const { error } = await ana.from('trips').update({ is_public: false }).eq('id', tripId)
+    expect(error).toBeNull()
+
+    const { count } = await ben
+      .from('expenses')
+      .select('id', { count: 'exact', head: true })
+      .eq('trip_id', tripId)
+    expect(count).toBe(1)
+
+    const { data: listed } = await ben.rpc('explore_trips', {
+      p_limit: 12,
+      p_offset: 0,
+      p_search: 'PT17 Public Trip',
+      p_sort: 'newest',
+    })
+    expect(listed?.length ?? 0).toBe(0)
+
+    // Restore for the archive check below.
+    await ana.from('trips').update({ is_public: true }).eq('id', tripId)
+  })
+
+  it('archiving revokes the follower access (the Rev 3 regression)', async () => {
+    await ana.from('trips').update({ status: 'archived' }).eq('id', tripId)
+
+    const { count } = await ben
+      .from('expenses')
+      .select('id', { count: 'exact', head: true })
+      .eq('trip_id', tripId)
+    expect(count).toBe(0)
   })
 })

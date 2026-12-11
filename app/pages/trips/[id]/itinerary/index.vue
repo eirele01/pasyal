@@ -73,7 +73,7 @@ definePageMeta({ middleware: 'auth' })
 const route = useRoute()
 const tripId = route.params.id as string
 
-const { trip, load: loadTrip, isArchived } = useTripData(tripId)
+const { trip, load: loadTrip, isArchived, isViewer } = useTripData(tripId)
 const {
   days,
   items,
@@ -289,7 +289,7 @@ onMounted(async () => {
 // the actual form. Harmless when the tour is not running.
 function onTourCue(event: Event) {
   const type = (event as CustomEvent<{ type?: string }>).detail?.type
-  if (type === 'open-itinerary-form' && !isArchived.value) {
+  if (type === 'open-itinerary-form' && !isArchived.value && !isViewer.value) {
     const firstDay = days.value[0]
     if (firstDay) openAdd(firstDay)
   } else if (type === 'close-itinerary-form') {
@@ -317,7 +317,7 @@ useRealtimeTables(
   <section aria-label="Itinerary">
     <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
       <h2 class="text-lg font-semibold">Itinerary</h2>
-      <Button v-if="!isArchived" size="sm" variant="outline" @click="onAddDay">
+      <Button v-if="!isArchived && !isViewer" size="sm" variant="outline" @click="onAddDay">
         + Add day
       </Button>
     </div>
@@ -383,7 +383,7 @@ useRealtimeTables(
       title="No itinerary yet"
       description="Days normally come from the trip dates. Add a day to start planning."
     >
-      <template v-if="!isArchived" #action>
+      <template v-if="!isArchived && !isViewer" #action>
         <Button size="sm" data-tour="add-itinerary" @click="onAddDay">+ Add the first day</Button>
       </template>
     </EmptyState>
@@ -404,7 +404,7 @@ useRealtimeTables(
               <span v-if="isExtraDay(day)" class="ml-1">· extra day</span>
             </p>
           </div>
-          <div v-if="!isArchived" class="flex gap-2">
+          <div v-if="!isArchived && !isViewer" class="flex gap-2">
             <Button size="sm" variant="outline" data-tour="add-itinerary" @click="openAdd(day)">+ Add item</Button>
             <Button
               v-if="dayItems(day.id).length === 0"
@@ -518,7 +518,7 @@ useRealtimeTables(
                 {{ item.description }}
               </p>
             </div>
-            <div v-if="!isArchived" class="flex flex-col gap-1">
+            <div v-if="!isArchived && !isViewer" class="flex flex-col gap-1">
               <div class="flex gap-1">
                 <Button
                   size="sm"

@@ -6,7 +6,7 @@ itinerary and live location). Source of truth for requirements:
 substitute. This file is updated at the end of every milestone and read
 before starting the next one.
 
-Last updated: **2026-12-08 — v2-14-16 delivered (`pasyal-v2-14-16.zip`): offline mode keeps you signed in — the owner's report ("used it online yesterday and logged in; opened it today offline: logged out, only create/sign-in, no trips; turning data on refreshes me back in") closed at the source. Root cause: supabase-js (2.119) keeps the session in localStorage but refuses to SURFACE it once the 1-hour access token has expired and the refresh call fails — and offline it always fails — so `getSession()` and the `INITIAL_SESSION` event both reported "no session"; the old plugin then set the user to null → signed-out header, auth middleware redirects → "i only see create and sign in". The session itself stays stored (a retryable network failure never removes it), which is exactly why data-on auto-refreshed the app back in. Fix (three pieces, no auth library patch): (1) `app/plugins/supabase.ts` — while offline the plugin never asks the auth client for the session (that call also blocked boot in a ~30 s refresh-retry marathon); the user is restored straight from the persisted session JSON; lie-fi (online-claimed, dead network → `isNetworkError` on the getSession error) takes the same restore; (2) the `onAuthStateChange` guard — events with a live session always win; null-session events (the offline INITIAL_SESSION, SIGNED_OUT) keep the user only while the session slot still holds a structurally valid session — genuine sign-outs empty the slot BEFORE notifying, so they (and dead refresh tokens) still land as user = null, and no signed-out device can be fabricated a user; (3) new pure helpers in `app/lib/offline.ts` — `authStorageKey` (mirrors supabase-js's own `sb-<ref>-auth-token` key derivation) and `readStoredAuthUser` (token-pair + user.id structural validation, the split `-user` slot fallback, corrupt/foreign payloads → null). Offline reads never need a live token — snapshots and the write queue carry the offline mode; the moment the connection returns, the auth client's own auto-refresh delivers the live session (TOKEN_REFRESHED). Gates: lint 0 · typecheck 0 · vitest 270 passed/52 skipped (259 + 11 new: key derivation + restore matrix) · build green · budget 173.6/300 KB (+0.2) · mocked Playwright 71 passed + 10 env-gated (unchanged — the suites boot online, so the offline boot path is proven by the new dedicated script; Playwright's browser cache was again wiped by the sandbox recycle — chromium reinstalled first). `scripts/verify-offline-auth-v21416.mjs` — the owner's exact timeline against the real production build + real service worker, 16/16: yesterday online (route-mocked Supabase) → the night ages the token expired → today offline: /trips reload stays signed in, trip + stale banner render from the snapshot, boot 148 ms (no marathon); fresh offline open of the precached landing: signed in, 260 ms; data back on: signed in, live list, no stale banner; control (no stored session) offline: Sign in shows — no fabricated user; origin server SIGKILLed + offline: the SW shell still serves a signed-in header. Diff vs the v2-14-15 zip = `app/plugins/supabase.ts` + `app/lib/offline.ts` + `tests/unit/offline.spec.ts` + `scripts/verify-offline-auth-v21416.mjs` (new) + `project-state.md` + `offline-mode-state.md`. No migration — the v2-14-14 `supabase db push` is still the open owner action.**
+Last updated: **2026-12-09 — v2-14-17 delivered (`pasyal-v2-14-17.zip`): Public Trips implemented per the owner-approved Revision-3 plan — trips can be published (join mode open/approval, joiner rights follower/full-edit, capacity, four section toggles all OFF by default), discovered on the new Explore page + a /trips strip, joined as followers (view-only, the per-section privacy wall in RLS) or as full members (via_public), with the owner's approval queue, promote/demote and a realtime pending badge. The invite_code column is revoked from authenticated and fetched owner-only through the new RPC (the follower self-upgrade bypass closed; star-selects on trips fail by design — the app reads the explicit TRIP_COLUMNS list everywhere). One migration (stacks on the pending v2-14-14 push — push both together), 12 SECURITY DEFINER RPCs, the trip_followers 15th public table, the wall helper (a plain in-policy trips read is itself RLS-filtered — the Rev-3 review's fix), member_balances widened for followers. Gates: lint 0 · typecheck 0 · vitest 292 passed/60 skipped (270 + 22 new units, +8 hosted-RLS env-gated) · build green · budget 173.7/300 KB (+0.1) · mocked Playwright 77 passed + 10 env-gated (71 + 6 new explore suites) · pgTAP sandbox harness (re-created from scratch this session) 284/284 — it caught the wall's silent-filter bug and a plpgsql variable collision before they could ship. Diff vs the v2-14-16 zip = the migration + rls.sql + types + trips.ts/publicTrips.ts (new lib) + useTripData/useExplore/useFollowers (new composables) + explore.vue (new) + app.vue + trips/index.vue + [id].vue + [id]/index.vue + the five tab pages' read-only gating + tests (public-trips.spec, explore.spec new; rls.spec hosted additions; m2/m3 invite-code RPC reads).**
 ---
 
 ## Milestones (SPEC §14.2)
@@ -57,7 +57,113 @@ Last updated: **2026-12-08 — v2-14-16 delivered (`pasyal-v2-14-16.zip`): offli
 
 ---
 
-## Current state — v2-14-16 (Offline mode keeps you signed in — the sleep-then-offline report closed at the source, 2026-12-08)
+## Current state — v2-14-17 (Public Trips — publish, discover, follow: the Revision-3 plan implemented, 2026-12-09)
+
+The owner's brief (on top of the delivered v2-14-16 baseline): "Base on
+pasyal-v2-14-16. Implement the 'Public-Trips-Implementation-Plan-
+Revision-3'. remember to focus only on what task i gave you. update the
+project state after. name the latest zip file with pasyal-v2-14-17.zip"
+— the plan document itself lives at
+`download/Public-Trips-Implementation-Plan-Revision-3.md` (Rev 3,
+scenario-reviewed; the locked defaults D-PT-01…10 applied as written,
+naming overridden by the owner to v2-14-17).
+
+### What shipped (the plan §7 delivery order)
+
+1. **Migration `20261209000000_v21417_public_trips.sql`** — trips gains
+   8 public-settings columns (is_public, join mode open/approval,
+   joiner role follower/editor, capacity 1–10000, four section toggles —
+   all OFF by default); `trip_members.via_public` (editor joiners become
+   real members so the money path and location channels keep working
+   with zero policy changes); `trip_followers` (the 15th public table —
+   followers + the approval queue, RPC-only writes, realtime
+   publication); the RLS helper `is_trip_follower` (the is_trip_member
+   pattern — pending never counts) and the **wall helper
+   `trip_public_section_visible`** (SECURITY DEFINER: a plain `select
+   from trips` inside a policy is itself RLS-filtered for the caller —
+   the wall would silently fail for non-members; every section policy
+   calls the helper instead: status='active' AND (public OR joined
+   follower) AND the toggle); the capacity trigger with a trips-row
+   lock (last-slot races impossible); `trips_unpublish_cleanup` (pending
+   requests dropped, follower access survives); `member_balances`
+   guard widened for followers (D-PT-01); `profiles_select` extended so
+   the owner reads follower display names for the queue.
+2. **`invite_code` hardening (plan §3.1)** — column-level revoke +
+   `get_trip_invite_code` owner-only RPC: the follower self-upgrade
+   bypass is closed for good. Side effect by design: **star-selects on
+   trips now fail with 42501 for every authenticated user** — the app
+   reads through the new `TRIP_COLUMNS` explicit list
+   (`app/lib/trips.ts`, the §3.1 audit: useTripData + snapshots +
+   every env-gated test file now selects explicit columns / the RPC;
+   admin clients keep the service_role path).
+3. **12 SECURITY DEFINER RPCs** — `explore_trips` (search by name,
+   newest/most-joined, page size capped, my_state), `get_public_trip`
+   (the curated visitor header + settings + counts + the member
+   directory — D-PT-10: readable names with Members OFF), join /
+   request / cancel / approve / decline / leave / remove /
+   promote / demote (all the plan's guards: not-ended, not-owner,
+   not-member, pending-blocks-join, capacity under row lock, 20-cap
+   for editor paths, demote only for via_public members).
+4. **App** — `/explore` page (cards with the join-state machine, search,
+   sort, Load more, offline snapshot + refusal toasts), the Explore nav
+   entry (desktop + mobile sheet), the "Discover public trips" strip on
+   `/trips` (top 5 by Most joined + See all); the visitor trip view
+   (header from `get_public_trip`, tabs ONLY for owner-exposed sections
+   — all OFF → header + Join button only — the read-only render mode
+   hides every write affordance in all five tabs, §4.1); the publish
+   panel in the Edit-trip dialog (switch + settings + first-publish
+   confirmation + unpublish); `useTripData` gains the viewer/publicTrip/
+   directory state (member names for followers); the Members tab gains
+   the Followers card (pending queue with Approve/Decline, joined list
+   with Remove/Promote, live via the trip_followers realtime,
+   D-PT-03), the via-Explore badge + Demote for editor-joiners, and
+   the invite card becomes the owner's private channel (code via RPC);
+   the pending-count badge on the tab bar.
+5. **Tests** — pgTAP +60 assertions in `supabase/tests/rls.sql` (plan:
+   282 → 284): the full wall matrix, capacity (incl. two-cap
+   interaction), the queue lifecycle, promote/demote boundaries,
+   unpublish/archive revocations, the invite-code column-revoke
+   regression, ended-trip guards, the unverified-email guard, the
+   D24 grant counts (15th table); vitest +22 (join-state machine, tab
+   gating, capacity validation, typed error surfaces, merge dedupe);
+   mocked Playwright +6 (`tests/e2e/explore.spec.ts`: list/cards/search,
+   join→leave, offline refusal via context.setOffline, the
+   all-toggles-OFF visitor page, the wall with write affordances
+   absent, the /trips strip); hosted RLS integration +8 in
+   `tests/rls/rls.spec.ts` (env-gated).
+
+### Verification (all gates re-run on the final tree)
+
+* lint 0 · typecheck 0 · vitest **292 passed / 60 skipped** (270 + 22
+  new units; the hosted RLS +8 ride the skipped set) · build green ·
+  budget **173.7/300 KB** (+0.1 — the Explore page is route-split) ·
+  mocked Playwright **77 passed + 10 env-gated** (71 + 6 new).
+* **pgTAP — the sandbox embedded-Postgres harness re-created and run
+  (previous runs' harness was sandbox-only and recycled): 284/284
+  assertions green** (`scripts/pg-verify/run.mjs` pattern: embedded
+  PG 17 + Supabase platform stubs — auth.users/uid(), realtime.messages/
+  topic() with RLS on, the API roles, the supabase_realtime publication
+  — a pgTAP shim, all 12 migrations in order, then rls.sql). The
+  harness caught two real bugs before they could ship: the wall
+  clauses' silent RLS-filter (fixed via the SECURITY DEFINER helper)
+  and a plpgsql variable-collision (`where t.id` resolving to the
+  record variable — the house pattern aliases the table; fixed in all
+  nine affected RPCs).
+* The tree was restored from `download/pasyal-v2-14-16.zip` and
+  diff-verified to zero drift before the work.
+
+### Open owner actions
+
+1. **`supabase db push` now carries TWO migrations**: the v2-14-14
+   trip_notes trigger AND the v2-14-17 public-trips migration (the
+   later stacks on the former — push both in one sitting, then
+   re-verify the hosted RLS suites: `npm run test:rls`).
+2. After the push: the app-side join/queue flows work against the real
+   project; the mocked e2e already covers them deterministically.
+
+---
+
+## Previous state — v2-14-16 (Offline mode keeps you signed in — the sleep-then-offline report closed at the source, 2026-12-08)
 
 The owner's brief (on top of the delivered v2-14-15 baseline): "Base on
 pasyal-v2-14-15, I want to improve some functionality, base on my actual

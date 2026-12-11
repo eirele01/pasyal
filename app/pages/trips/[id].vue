@@ -10,8 +10,27 @@
  * Trip/member data is shared with the tabs through useTripData (useState),
  * and trips + trip_members changes stream in over Supabase Realtime
  * (FR-TRIP-04).
+ *
+ * v2-14-17 (Public Trips, plan §1.1/§1.3): a signed-in non-member gets
+ * the VISITOR view — the curated header, tabs only for sections the
+ * owner switched ON (the read-only render mode hides write affordances
+ * in every tab), and the Join/Request button. The owner's Edit-trip
+ * dialog gains the publish panel (switch + settings + confirmation),
+ * and the Members tab shows the followers pending badge (D-PT-03).
  */
 import { formatDateRange, validateTripInput } from '~/lib/trips'
+import {
+  JOIN_ACTION_LABELS,
+  joinAction,
+  joinerCountLabel,
+  joinModeLabel,
+  parseCapacityInput,
+  publicTripErrorMessage,
+  validateCapacityInput,
+  visitorTabs,
+  type JoinAction,
+} from '~/lib/publicTrips'
+import { browserOffline, OFFLINE_BLOCKED_MESSAGE } from '~/lib/offline'
 
 definePageMeta({ middleware: 'auth' })
 
@@ -19,7 +38,7 @@ const route = useRoute()
 const supabase = useSupabase()
 const tripId = route.params.id as string
 
-const { trip, members, loading, stale: tripStale, load, isOwner, isArchived } = useTripData(tripId)
+const { trip, members, loading, stale: tripStale, load, isOwner, isArchived, publicTrip, isViewer } = useTripData(tripId)
 
 useSeoMeta({ title: 'Trip' })
 
@@ -64,13 +83,32 @@ const ICON_MEMBERS = [
   'M16 3.13a4 4 0 0 1 0 7.75',
 ]
 
-const tabs = computed<TripTab[]>(() => [
-  { label: 'Expenses', to: `/trips/${tripId}/expenses`, disabled: false, icon: ICON_EXPENSES },
-  { label: 'Itinerary', to: `/trips/${tripId}/itinerary`, disabled: false, icon: ICON_ITINERARY },
-  { label: 'Map', to: `/trips/${tripId}/map`, disabled: false, icon: ICON_MAP },
-  { label: 'Balances', to: `/trips/${tripId}/balances`, disabled: false, icon: ICON_BALANCES },
-  { label: 'Members', to: `/trips/${tripId}`, disabled: false, icon: ICON_MEMBERS },
-])
+// v2-14-17: label → visitorTabs key (the plan's §1.3 gating).
+const VISITOR_TAB_KEYS = {
+  Expenses: 'expenses',
+  Itinerary: 'itinerary',
+  Map: 'map',
+  Balances: 'balances',
+  Members: 'members',
+} as const
+
+const tabs = computed<TripTab[]>(() => {
+  const all: TripTab[] = [
+    { label: 'Expenses', to: `/trips/${tripId}/expenses`, disabled: false, icon: ICON_EXPENSES },
+    { label: 'Itinerary', to: `/trips/${tripId}/itinerary`, disabled: false, icon: ICON_ITINERARY },
+    { label: 'Map', to: `/trips/${tripId}/map`, disabled: false, icon: ICON_MAP },
+    { label: 'Balances', to: `/trips/${tripId}/balances`, disabled: false, icon: ICON_BALANCES },
+    { label: 'Members', to: `/trips/${tripId}`, disabled: false, icon: ICON_MEMBERS },
+  ]
+  // v2-14-17: the visitor sees ONLY the sections the owner exposed —
+  // with every toggle OFF the visitor gets no tabs at all (header +
+  // join button only, the plan's §1.3 default).
+  if (isViewer.value && publicTrip.value) {
+    const allowed = new Set(visitorTabs(publicTrip.value))
+    return all.filter((tab) => allowed.has(VISITOR_TAB_KEYS[tab.label as keyof typeof VISITOR_TAB_KEYS]))
+  }
+  return all
+})
 
 function isActive(path: string) {
   if (path === `/trips/${tripId}`) return route.path === path
@@ -83,30 +121,77 @@ function isActive(path: string) {
  *  stay mounted here (harmless) — only the triggers are gated. */
 const isMembersPage = computed(() => route.path === `/trips/${tripId}`)
 
-onMounted(async () => {
-  await load()
-  if (trip.value) {
-    useSeoMeta({ title: trip.value.name })
-  }
+// ── v2-14-17: visitor join actions (RPC-only; refuse offline, D-PT-07) ──
+const joinBusy = ref(false)
+const joinError = ref('')
+const joinNotice = ref('')
+
+const visitorAction = computed<JoinAction>(() => {
+  const p = publicTrip.value
+  if (!p) return 'full'
+  return joinAction(p.my_state, p.join_mode, p.is_full)
 })
 
-// Edits by anyone stream back to every member (FR-TRIP-04).
-useRealtimeTables(
-  [
-    { table: 'trips', filter: `id=eq.${tripId}` },
-    { table: 'trip_members', filter: `trip_id=eq.${tripId}` },
-  ],
-  () => {
-    load()
-  },
-)
+async function visitorJoin(kind: 'join' | 'request' | 'cancel' | 'leave') {
+  if (browserOffline()) {
+    joinError.value = OFFLINE_BLOCKED_MESSAGE
+    joinNotice.value = ''
+    return
+  }
+  joinBusy.value = true
+  joinError.value = ''
+  joinNotice.value = ''
+  const rpc =
+    kind === 'join'
+      ? 'join_public_trip'
+      : kind === 'request'
+        ? 'request_join_public_trip'
+        : kind === 'cancel'
+          ? 'cancel_join_request'
+          : 'leave_public_trip'
+  const { error } = await supabase.rpc(rpc, { p_trip_id: tripId })
+  joinBusy.value = false
+  if (error) {
+    joinError.value = publicTripErrorMessage(error.message)
+    return
+  }
+  joinNotice.value =
+    kind === 'join'
+      ? 'You follow this trip now.'
+      : kind === 'request'
+        ? 'Request sent — the owner approves it next.'
+        : kind === 'cancel'
+          ? 'Request cancelled.'
+          : 'You stopped following this trip.'
+  await load()
+}
 
-// ── Owner: edit trip (FR-TRIP-04) ─────────────────────────────────────
+// ── v2-14-17: publish panel (owner, plan §1.1) ─────────────────────
+const publishOpen = ref(false)
+const publishing = ref(false)
+/** True while an unpublished trip's switch is armed (the panel shows the settings before the confirm). */
+const publishArmed = ref(false)
+const pubJoinMode = ref<'open' | 'approval'>('open')
+const pubJoinerRole = ref<'follower' | 'editor'>('follower')
+const pubCapacity = ref('')
+const pubShowItinerary = ref(false)
+const pubShowMembers = ref(false)
+const pubShowExpenses = ref(false)
+const pubShowLocation = ref(false)
+
 function openEdit() {
   if (!trip.value) return
   editName.value = trip.value.name
   editStart.value = trip.value.start_date
   editEnd.value = trip.value.end_date
+  pubJoinMode.value = trip.value.public_join_mode
+  pubJoinerRole.value = trip.value.public_joiner_role
+  pubCapacity.value =
+    trip.value.public_max_joiners === null ? '' : String(trip.value.public_max_joiners)
+  pubShowItinerary.value = trip.value.public_show_itinerary
+  pubShowMembers.value = trip.value.public_show_members
+  pubShowExpenses.value = trip.value.public_show_expenses
+  pubShowLocation.value = trip.value.public_show_location
   editOpen.value = true
 }
 
@@ -116,10 +201,32 @@ async function saveEdit() {
     actionError.value = invalid
     return
   }
+  if (trip.value?.is_public) {
+    const capacityInvalid = validateCapacityInput(pubCapacity.value)
+    if (capacityInvalid) {
+      actionError.value = capacityInvalid
+      return
+    }
+  }
   savingEdit.value = true
   const { error } = await supabase
     .from('trips')
-    .update({ name: editName.value.trim(), start_date: editStart.value, end_date: editEnd.value })
+    .update({
+      name: editName.value.trim(),
+      start_date: editStart.value,
+      end_date: editEnd.value,
+      ...(trip.value?.is_public
+        ? {
+            public_join_mode: pubJoinMode.value,
+            public_joiner_role: pubJoinerRole.value,
+            public_max_joiners: parseCapacityInput(pubCapacity.value),
+            public_show_itinerary: pubShowItinerary.value,
+            public_show_members: pubShowMembers.value,
+            public_show_expenses: pubShowExpenses.value,
+            public_show_location: pubShowLocation.value,
+          }
+        : {}),
+    })
     .eq('id', tripId)
   savingEdit.value = false
 
@@ -129,8 +236,101 @@ async function saveEdit() {
   }
   actionError.value = ''
   editOpen.value = false
+  publishOpen.value = false
+  await load()
+  await refreshPendingCount()
+}
+
+async function publishTrip() {
+  if (browserOffline()) {
+    actionError.value = OFFLINE_BLOCKED_MESSAGE
+    return
+  }
+  const capacityInvalid = validateCapacityInput(pubCapacity.value)
+  if (capacityInvalid) {
+    actionError.value = capacityInvalid
+    return
+  }
+  publishing.value = true
+  const { error } = await supabase
+    .from('trips')
+    .update({
+      is_public: true,
+      public_join_mode: pubJoinMode.value,
+      public_joiner_role: pubJoinerRole.value,
+      public_max_joiners: parseCapacityInput(pubCapacity.value),
+      public_show_itinerary: pubShowItinerary.value,
+      public_show_members: pubShowMembers.value,
+      public_show_expenses: pubShowExpenses.value,
+      public_show_location: pubShowLocation.value,
+    })
+    .eq('id', tripId)
+  publishing.value = false
+  publishOpen.value = false
+  if (error) {
+    actionError.value = error.message
+    return
+  }
+  actionNotice.value = 'Trip published — it now appears on Explore.'
   await load()
 }
+
+async function unpublishTrip() {
+  if (browserOffline()) {
+    actionError.value = OFFLINE_BLOCKED_MESSAGE
+    return
+  }
+  publishing.value = true
+  const { error } = await supabase.from('trips').update({ is_public: false }).eq('id', tripId)
+  publishing.value = false
+  if (error) {
+    actionError.value = error.message
+    return
+  }
+  actionNotice.value =
+    'Trip unpublished — it left Explore. People already following keep their access.'
+  await load()
+}
+
+// ── v2-14-17: followers pending badge (D-PT-03, owner view) ────────
+const pendingCount = ref(0)
+
+async function refreshPendingCount() {
+  if (!isOwner.value) {
+    pendingCount.value = 0
+    return
+  }
+  const { count } = await supabase
+    .from('trip_followers')
+    .select('id', { count: 'exact', head: true })
+    .eq('trip_id', tripId)
+    .eq('status', 'pending')
+  pendingCount.value = count ?? 0
+}
+
+onMounted(async () => {
+  await load()
+  if (trip.value) {
+    useSeoMeta({ title: trip.value.name })
+  }
+  await refreshPendingCount()
+})
+
+// Edits by anyone stream back to every member (FR-TRIP-04).
+// v2-14-17: trip_followers streams the queue to the owner's badge too
+// (D-PT-03 — realtime on the new table, the migration's §10).
+useRealtimeTables(
+  [
+    { table: 'trips', filter: `id=eq.${tripId}` },
+    { table: 'trip_members', filter: `trip_id=eq.${tripId}` },
+    { table: 'trip_followers', filter: `trip_id=eq.${tripId}` },
+  ],
+  () => {
+    load()
+    refreshPendingCount()
+  },
+)
+
 
 // ── Owner: archive (FR-TRIP-05, locations deleted per FR-LOC-12) ──────
 async function archiveTrip() {
@@ -161,9 +361,10 @@ async function deleteTrip() {
 
 <template>
   <div class="mx-auto w-full max-w-3xl px-4 pt-8 pb-28">
-    <!-- Loading / not found -->
+    <!-- Loading / not found (v2-14-17: a public trip keeps publicTrip
+         set for a non-member, so "not found" means neither landed). -->
     <div v-if="loading" class="text-muted-foreground py-16 text-center text-sm">Loading trip…</div>
-    <div v-else-if="!trip" class="glass rounded-2xl border-dashed py-16 text-center">
+    <div v-else-if="!trip && !publicTrip" class="glass rounded-2xl border-dashed py-16 text-center">
       <p class="font-medium">Trip not found</p>
       <p class="text-muted-foreground mt-1 text-sm">
         You may not be a member, or the trip was deleted.
@@ -174,12 +375,88 @@ async function deleteTrip() {
     </div>
 
     <template v-else>
+      <!-- ── v2-14-17: VISITOR header (plan §1.3) ────────────────────
+           A signed-in non-member gets the curated header + the join
+           button + the exposed tabs only. The wall itself lives in the
+           RLS; this header hides every owner affordance. -->
+      <template v-if="isViewer && publicTrip">
+        <div class="mb-2 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1">
+          <div class="min-w-0">
+            <h1 class="truncate text-2xl font-bold tracking-tight">{{ publicTrip.name }}</h1>
+            <p class="text-muted-foreground mt-1 text-sm">
+              {{ formatDateRange(publicTrip.start_date, publicTrip.end_date) }} · by
+              {{ publicTrip.owner_name }} ·
+              {{ publicTrip.member_count }} {{ publicTrip.member_count === 1 ? 'member' : 'members' }}
+              · {{ joinerCountLabel(publicTrip.joiner_count, publicTrip.capacity) }}
+            </p>
+          </div>
+          <Badge class="justify-self-end" variant="outline">
+            {{ joinModeLabel(publicTrip.join_mode) }}
+          </Badge>
+        </div>
+
+        <p v-if="publicTrip.ended" class="text-muted-foreground mb-4 text-sm">
+          This trip's dates have passed — it stays readable, but it can no longer be joined.
+        </p>
+
+        <!-- The viewer's own-state row: join / request / cancel / leave
+             (RPC-only; refuses offline with a toast, D-PT-07). -->
+        <div class="mb-4 flex flex-wrap items-center gap-2" data-testid="visitor-join-row">
+          <Button
+            v-if="visitorAction === 'join' || visitorAction === 'request'"
+            size="sm"
+            :disabled="joinBusy"
+            data-testid="visitor-join-button"
+            @click="visitorJoin(visitorAction === 'request' ? 'request' : 'join')"
+          >
+            {{ joinBusy ? '…' : JOIN_ACTION_LABELS[visitorAction] }}
+          </Button>
+          <Button
+            v-else-if="visitorAction === 'cancel'"
+            size="sm"
+            variant="outline"
+            :disabled="joinBusy"
+            @click="visitorJoin('cancel')"
+          >
+            {{ JOIN_ACTION_LABELS.cancel }}
+          </Button>
+          <Button
+            v-else-if="visitorAction === 'leave'"
+            size="sm"
+            variant="outline"
+            :disabled="joinBusy"
+            @click="visitorJoin('leave')"
+          >
+            {{ JOIN_ACTION_LABELS.leave }}
+          </Button>
+          <Badge v-else-if="visitorAction === 'full'" variant="secondary">
+            {{ JOIN_ACTION_LABELS.full }}
+          </Badge>
+          <Badge v-else variant="outline">{{ JOIN_ACTION_LABELS[visitorAction] }}</Badge>
+
+          <Badge v-if="publicTrip.my_state === 'follower'" variant="secondary">
+            Following — view only
+          </Badge>
+        </div>
+
+        <p v-if="joinError" class="text-destructive mb-4 text-sm" role="alert">{{ joinError }}</p>
+        <p v-if="joinNotice" class="text-primary mb-4 text-sm" role="status">{{ joinNotice }}</p>
+
+        <p
+          v-if="tabs.length === 0"
+          class="text-muted-foreground glass rounded-2xl border-dashed px-4 py-10 text-center text-sm"
+          data-testid="visitor-all-private"
+        >
+          The owner keeps every section private — only the trip's name and dates are public here.
+        </p>
+      </template>
+
       <!-- ── Header (FR-TRIP-04/05) ───────────────────────────────────
            v2.13-2 (owner): a true 2-column grid — Trip information |
            status — so a long name truncates inside its own column and
            the Active/Archived badge can never wrap below the title
            (the old flex-wrap line let it drop when the name was long). -->
-      <div class="mb-2 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1">
+      <div v-if="!isViewer && trip" class="mb-2 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1">
         <div class="min-w-0">
           <h1 class="truncate text-2xl font-bold tracking-tight">{{ trip.name }}</h1>
           <p class="text-muted-foreground mt-1 text-sm">
@@ -216,8 +493,10 @@ async function deleteTrip() {
       </p>
 
       <!-- M4: live-location engine (channel + watcher) and the persistent
-           sharing banner (FR-LOC-11) — client-only. -->
-      <LiveLocationStatus :trip-id="tripId" />
+           sharing banner (FR-LOC-11) — client-only. v2-14-17: members only —
+           a visitor/follower has no sharing consent UI (the wall's write
+           side stays member-only). -->
+      <LiveLocationStatus v-if="!isViewer" :trip-id="tripId" />
 
       <p v-if="actionError" class="text-destructive mb-4 text-sm" role="alert">{{ actionError }}</p>
       <p v-if="actionNotice" class="text-primary mb-4 text-sm" role="status">{{ actionNotice }}</p>
@@ -232,8 +511,12 @@ async function deleteTrip() {
            chrome (.ios-material): trip content scrolls beneath it and
            melts through the blur; the emerald tint marks the active tab
            (no underline — tint is the iOS signal); the glass and its
-           padding extend under the home-indicator safe area. -->
-      <div class="fixed inset-x-0 bottom-0 z-40">
+           padding extend under the home-indicator safe area.
+           v2-14-17: visitors see only the owner-exposed sections (the
+           tabs computed) — with everything OFF the bar hides itself;
+           the owner's Members tab carries the followers pending badge
+           (D-PT-03). -->
+      <div v-if="tabs.length" class="fixed inset-x-0 bottom-0 z-40">
         <nav
           aria-label="Trip sections"
           class="ios-material mx-auto flex w-full max-w-3xl items-stretch justify-between rounded-t-[1.25rem] border-x border-t border-border/60 px-1.5 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))]"
@@ -266,7 +549,17 @@ async function deleteTrip() {
                   :d="d"
                 />
               </svg>
-              <span>{{ tab.label }}</span>
+              <span class="relative">
+                {{ tab.label }}
+                <!-- v2-14-17: the followers pending badge (D-PT-03). -->
+                <span
+                  v-if="tab.label === 'Members' && isOwner && pendingCount > 0"
+                  class="absolute -top-2 -right-3 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold text-primary-foreground tabular-nums"
+                  data-testid="followers-pending-badge"
+                >
+                  {{ pendingCount }}
+                </span>
+              </span>
             </NuxtLink>
             <span
               v-else
@@ -282,9 +575,14 @@ async function deleteTrip() {
       </div>
     </template>
 
-    <!-- ── Edit trip dialog (FR-TRIP-04) ────────────────────────────── -->
+    <!-- ── Edit trip dialog (FR-TRIP-04) ──────────────────────────────
+         v2-14-17: gains the publish panel (plan §1.1) — the Public trip
+         switch, the settings (join mode, joiner rights, capacity, the
+         four section toggles — all OFF by default) and the first-publish
+         confirmation; an already-published trip edits its settings with
+         Save and can unpublish right from the switch. -->
     <Dialog v-model:open="editOpen">
-      <DialogContent>
+      <DialogContent class="max-h-[85dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Edit trip</DialogTitle>
           <DialogDescription>Name and dates. Everyone sees the change.</DialogDescription>
@@ -304,6 +602,112 @@ async function deleteTrip() {
               <Input id="edit-end" v-model="editEnd" type="date" required />
             </div>
           </div>
+
+          <!-- ── Publish panel (v2-14-17, plan §1.1) ───────────────── -->
+          <div class="rounded-xl border border-border/60 p-4" data-testid="publish-panel">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <p class="text-sm font-medium">Public trip</p>
+                <p class="text-muted-foreground text-xs">
+                  Listed on Explore — any signed-in pasyal user can follow or join it.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="trip?.is_public || publishArmed"
+                class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-border/70 transition-colors"
+                :class="(trip?.is_public || publishArmed) ? 'bg-primary' : 'bg-muted'"
+                :data-state="trip?.is_public || publishArmed ? 'checked' : 'unchecked'"
+                data-testid="publish-switch"
+                @click="trip?.is_public ? unpublishTrip() : (publishArmed = !publishArmed)"
+              >
+                <span
+                  class="block size-5 rounded-full bg-white shadow transition-transform"
+                  :class="(trip?.is_public || publishArmed) ? 'translate-x-[1.375rem]' : 'translate-x-0.5'"
+                />
+              </button>
+            </div>
+
+            <p v-if="trip?.is_public" class="text-primary mt-3 text-xs" role="status">
+              Published — visible on Explore. Followers keep their access if you switch it off.
+            </p>
+
+            <!-- The settings: visible while published, or while the
+                 unpublished switch is armed (all toggles OFF by default —
+                 the fail-safe privacy position, plan §1.1). -->
+            <div v-if="trip?.is_public || publishArmed" class="mt-4 grid gap-3">
+              <div class="grid gap-2">
+                <Label for="pub-join-mode">Join mode</Label>
+                <select
+                  id="pub-join-mode"
+                  v-model="pubJoinMode"
+                  class="h-9 rounded-lg border border-input bg-transparent px-3 text-sm shadow-[inset_0_1px_2px_rgb(3_18_12/0.05)] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  data-testid="publish-join-mode"
+                >
+                  <option value="open">Open join — instant follow</option>
+                  <option value="approval">Requires approval</option>
+                </select>
+              </div>
+              <div class="grid gap-2">
+                <Label for="pub-joiner-role">Joiner rights</Label>
+                <select
+                  id="pub-joiner-role"
+                  v-model="pubJoinerRole"
+                  class="h-9 rounded-lg border border-input bg-transparent px-3 text-sm shadow-[inset_0_1px_2px_rgb(3_18_12/0.05)] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  data-testid="publish-joiner-role"
+                >
+                  <option value="follower">Follower — view only</option>
+                  <option value="editor">Full edit — a real member</option>
+                </select>
+              </div>
+              <div class="grid gap-2">
+                <Label for="pub-capacity">Capacity (blank = unlimited)</Label>
+                <Input
+                  id="pub-capacity"
+                  v-model="pubCapacity"
+                  inputmode="numeric"
+                  placeholder="e.g. 50"
+                  data-testid="publish-capacity"
+                />
+              </div>
+
+              <fieldset class="grid gap-2">
+                <legend class="text-sm font-medium">Visible sections</legend>
+                <p class="text-muted-foreground text-xs">
+                  Everything starts private. Expenses show members' names even with Members off.
+                </p>
+                <label class="flex items-center gap-2 text-sm">
+                  <input id="pub-show-itinerary" v-model="pubShowItinerary" type="checkbox" class="size-4" />
+                  Itinerary
+                </label>
+                <label class="flex items-center gap-2 text-sm">
+                  <input id="pub-show-members" v-model="pubShowMembers" type="checkbox" class="size-4" />
+                  Members
+                </label>
+                <label class="flex items-center gap-2 text-sm">
+                  <input id="pub-show-expenses" v-model="pubShowExpenses" type="checkbox" class="size-4" />
+                  Expenses &amp; Balances
+                </label>
+                <label class="flex items-center gap-2 text-sm">
+                  <input id="pub-show-location" v-model="pubShowLocation" type="checkbox" class="size-4" />
+                  Live location
+                </label>
+              </fieldset>
+
+              <Button
+                v-if="publishArmed && !trip?.is_public"
+                type="button"
+                size="sm"
+                :disabled="publishing"
+                data-testid="publish-open-confirm"
+                @click="publishOpen = true"
+              >
+                Review &amp; publish trip
+              </Button>
+            </div>
+          </div>
+
           <DialogFooter>
             <Button type="button" variant="outline" @click="editOpen = false">Cancel</Button>
             <Button type="submit" :disabled="savingEdit">
@@ -311,6 +715,27 @@ async function deleteTrip() {
             </Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+
+    <!-- ── v2-14-17: publish confirmation (plan §1.1) ──────────────── -->
+    <Dialog v-model:open="publishOpen">
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Publish this trip?</DialogTitle>
+          <DialogDescription>
+            The trip's name and dates, and every section you leave ON, become visible to all
+            signed-in pasyal users.{{ pubShowExpenses ? " Expenses show members' names even with Members off." : '' }}
+            Settings can change anytime — people already following keep their access when you
+            switch the trip back to private.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" @click="publishOpen = false">Not yet</Button>
+          <Button :disabled="publishing" data-testid="publish-confirm" @click="publishTrip">
+            {{ publishing ? 'Publishing…' : 'Publish trip' }}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
 

@@ -29,7 +29,7 @@ const user = useSupabaseUser()
 const tripId = route.params.id as string
 const expenseId = route.params.expenseId as string
 
-const { trip, members, load, isOwner, isArchived, currencyExponent, myMembership } =
+const { trip, members, load, isOwner, isArchived, currencyExponent, myMembership, isViewer } =
   useTripData(tripId)
 
 useSeoMeta({ title: 'Expense' })
@@ -45,6 +45,7 @@ const canManage = computed(
   () =>
     !!expense.value &&
     !isArchived.value &&
+    !isViewer.value &&
     (expense.value.created_by === user.value?.id || isOwner.value),
 )
 
@@ -60,7 +61,7 @@ const myShareMinor = computed(() => {
 
 /** True when the signed-in member still owes someone else for this expense. */
 const canSettleShare = computed(() => {
-  if (!expense.value || !myMembership.value || isArchived.value) return false
+  if (!expense.value || !myMembership.value || isArchived.value || isViewer.value) return false
   const me = myMembership.value.id
   const anotherPayer = expense.value.expense_payers.some((payer) => payer.member_id !== me)
   return anotherPayer && myShareMinor.value > 0

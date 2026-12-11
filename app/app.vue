@@ -116,10 +116,15 @@ async function signOut() {
         <!-- The Supabase session lives in the browser, so the account area is
              rendered client-side only to avoid hydration mismatches. -->
         <ClientOnly>
-          <!-- ≥ sm: the full nav. -->
+          <!-- ≥ sm: the full nav. v2-14-17: Explore joins the app links
+               (the discovery surface; signed-in only, like every app
+               page — plan §1.2). -->
           <nav v-if="user" class="hidden items-center gap-1.5 sm:flex" aria-label="Account">
             <Button variant="ghost" size="sm" as-child>
               <NuxtLink to="/trips">Trips</NuxtLink>
+            </Button>
+            <Button variant="ghost" size="sm" as-child>
+              <NuxtLink to="/explore">Explore</NuxtLink>
             </Button>
             <Button variant="ghost" size="sm" as-child>
               <NuxtLink to="/settings">Settings</NuxtLink>
@@ -209,6 +214,16 @@ async function signOut() {
             @click="menuOpen = false"
           >
             Trips
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="text-muted-foreground/50 size-5" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6" />
+            </svg>
+          </NuxtLink>
+          <NuxtLink
+            to="/explore"
+            class="hover:bg-accent/50 flex items-center justify-between border-b border-border/70 px-4 py-3.5 text-sm font-medium active:bg-accent/60"
+            @click="menuOpen = false"
+          >
+            Explore
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="text-muted-foreground/50 size-5" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6" />
             </svg>

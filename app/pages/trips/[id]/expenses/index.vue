@@ -77,6 +77,7 @@ const {
   isArchived,
   currencyExponent,
   myMembership,
+  isViewer,
 } = useTripData(tripId)
 
 const { entries: queueEntries } = useOfflineQueue()
@@ -421,7 +422,7 @@ function categoryIconPaths(category: string): readonly string[] {
         <p class="text-2xl font-bold tracking-tight tabular-nums">
           {{ money(totalMinor) }}<span class="sr-only"> total</span>
         </p>
-        <Button v-if="!isArchived" size="sm" as-child data-tour="add-expense" class="shrink-0">
+        <Button v-if="!isArchived && !isViewer" size="sm" as-child data-tour="add-expense" class="shrink-0">
           <NuxtLink :to="`/trips/${tripId}/expenses/new`">Add expense</NuxtLink>
         </Button>
       </div>
@@ -651,7 +652,7 @@ function categoryIconPaths(category: string): readonly string[] {
                so the tap targets stay separate; it sits on its own trailing
                line (see the comment above) under the amount column. -->
           <div
-            v-if="!isArchived && unpaidByExpense.has(expense.id)"
+            v-if="!isArchived && !isViewer && unpaidByExpense.has(expense.id)"
             class="flex justify-end pr-3 pb-2.5"
           >
             <NuxtLink
@@ -695,7 +696,7 @@ function categoryIconPaths(category: string): readonly string[] {
           : 'Add the first expense and Pasyal keeps the splits.'
       "
     >
-      <template v-if="!isArchived" #action>
+      <template v-if="!isArchived && !isViewer" #action>
         <Button variant="outline" as-child data-tour="add-expense">
           <NuxtLink :to="`/trips/${tripId}/expenses/new`">Add the first expense</NuxtLink>
         </Button>

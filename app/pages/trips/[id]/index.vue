@@ -31,7 +31,19 @@ const supabase = useSupabase()
 const user = useSupabaseUser()
 const tripId = route.params.id as string
 
-const { trip, members, load, isOwner, isArchived, myMembership } = useTripData(tripId)
+const { trip, members, load, isOwner, isArchived, myMembership, memberDirectory, isViewer } = useTripData(tripId)
+
+// ── v2-14-17: the followers queue (owner) + the invite code RPC ──
+const {
+  pending: pendingFollowers,
+  joined: joinedFollowers,
+  load: loadFollowers,
+  approve: approveFollower,
+  decline: declineFollower,
+  remove: removeFollower,
+  promote: promoteFollower,
+  demote: demoteMemberRow,
+} = useFollowers(tripId)
 
 useSeoMeta({ title: 'Members' })
 
@@ -39,9 +51,14 @@ const actionError = ref('')
 const actionNotice = ref('')
 
 // ── Invite link (FR-MEM-01/02) ────────────────────────────────────────
+// v2-14-17 §3.1: the invite_code column is owner-only now — the link is
+// fetched through the get_trip_invite_code RPC, and the card itself is
+// the owner's private channel (members lose it; the code can no longer
+// be lifted by a follower to self-upgrade).
 const copied = ref(false)
 const regenOpen = ref(false)
 const regenerating = ref(false)
+const inviteCode = ref('')
 
 // ── Guest add (FR-MEM-03) ─────────────────────────────────────────────
 const guestName = ref('')
@@ -56,11 +73,25 @@ const leaveForceOpen = ref(false)
 const leaving = ref(false)
 
 const inviteUrl = computed(() =>
-  trip.value ? buildInviteUrl(trip.value.invite_code, window.location.origin) : '',
+  inviteCode.value ? buildInviteUrl(inviteCode.value, window.location.origin) : '',
 )
 
+async function loadInviteCode() {
+  if (!isOwner.value) return
+  const { data, error } = await supabase.rpc('get_trip_invite_code', { p_trip_id: tripId })
+  if (error || !data) {
+    inviteCode.value = ''
+    return
+  }
+  inviteCode.value = data
+}
+
 onMounted(() => {
-  if (!trip.value) load()
+  if (!trip.value && !isViewer.value) load()
+  if (isOwner.value && trip.value) {
+    loadInviteCode()
+    loadFollowers()
+  }
   if (notesLoading.value) loadNotes()
 })
 
@@ -71,10 +102,12 @@ useRealtimeTables(
   [
     { table: 'trip_members', filter: `trip_id=eq.${tripId}` },
     { table: 'trip_notes', filter: `trip_id=eq.${tripId}` },
+    { table: 'trip_followers', filter: `trip_id=eq.${tripId}` },
   ],
   () => {
     load()
     loadNotes()
+    if (isOwner.value) loadFollowers()
   },
 )
 
@@ -92,13 +125,16 @@ async function copyInviteLink() {
 // ── Owner: regenerate invite code (FR-MEM-02) ─────────────────────────
 async function regenerateInvite() {
   regenerating.value = true
-  const { error } = await supabase.rpc('regenerate_invite_code', { p_trip_id: tripId })
+  const { data: newCode, error } = await supabase.rpc('regenerate_invite_code', {
+    p_trip_id: tripId,
+  })
   regenerating.value = false
   regenOpen.value = false
   if (error) {
     actionError.value = error.message
     return
   }
+  inviteCode.value = newCode ?? ''
   actionNotice.value = 'New invite link created. The old one no longer works.'
   copied.value = false
   await load()
@@ -171,6 +207,18 @@ async function leave(force: boolean) {
     return
   }
   await navigateTo('/trips', { replace: true })
+}
+
+// ── v2-14-17: followers queue actions (errors surface as toasts) ──────
+const followerActionError = ref('')
+
+async function runFollowerAction(
+  fn: (id: string) => Promise<string | null>,
+  id: string,
+): Promise<void> {
+  const error = await fn(id)
+  followerActionError.value = error ?? ''
+  await load()
 }
 
 // ── Notes (v2-14-10) ──────────────────────────────────────────────────
@@ -266,8 +314,11 @@ async function confirmDeleteNote() {
     <p v-if="actionError" class="text-destructive text-sm" role="alert">{{ actionError }}</p>
     <p v-if="actionNotice" class="text-primary text-sm" role="status">{{ actionNotice }}</p>
 
-    <!-- ── Invite link (FR-MEM-01/02) ───────────────────────────────── -->
-    <Card v-if="!isArchived" data-tour="invite-card">
+    <!-- ── Invite link (FR-MEM-01/02) ────────────────────────────────────
+         v2-14-17: the owner's private channel — the invite code is
+         RPC-only for the owner (§3.1) and members no longer see it (the
+         wall's side effect, D-PT-04). -->
+    <Card v-if="isOwner && !isArchived" data-tour="invite-card">
       <CardHeader>
         <CardTitle class="text-base">Invite link</CardTitle>
         <CardDescription>
@@ -275,11 +326,14 @@ async function confirmDeleteNote() {
         </CardDescription>
       </CardHeader>
       <CardContent class="grid grid-cols-1 gap-3">
-        <div class="flex gap-2">
+        <div v-if="inviteUrl" class="flex gap-2">
           <Input :model-value="inviteUrl" readonly aria-label="Invite link" class="font-mono text-xs" />
           <Button variant="outline" class="shrink-0" @click="copyInviteLink">
             {{ copied ? 'Copied!' : 'Copy' }}
           </Button>
+        </div>
+        <div v-else class="text-muted-foreground flex h-9 items-center text-sm">
+          Loading the invite link…
         </div>
         <Button
           v-if="isOwner"
@@ -293,16 +347,43 @@ async function confirmDeleteNote() {
       </CardContent>
     </Card>
 
-    <!-- ── Members (UI-14, FR-MEM-09) ───────────────────────────────── -->
+    <!-- ── Members (UI-14, FR-MEM-09) ────────────────────────────────────
+         v2-14-17: a viewer (visitor/follower) gets the curated read-only
+         directory (D-PT-10) instead — the owner's Members toggle gates the
+         real list; writes never appear. -->
     <Card>
       <CardHeader>
         <CardTitle class="text-base">Members</CardTitle>
         <CardDescription>
-          Roles and location sharing status. Guests join expenses but never share location.
+          <template v-if="isViewer">People on this trip (view only).</template>
+          <template v-else>
+            Roles and location sharing status. Guests join expenses but never share location.
+          </template>
         </CardDescription>
       </CardHeader>
 
       <CardContent class="grid grid-cols-1 gap-3">
+        <!-- Viewer: the curated directory, read-only. -->
+        <ul v-if="isViewer" class="divide-y divide-border/60 rounded-xl border border-border/60 bg-card/45">
+          <li
+            v-for="person in memberDirectory"
+            :key="person.id"
+            class="flex items-center gap-3 px-4 py-3.5"
+          >
+            <span
+              class="bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold"
+              aria-hidden="true"
+            >
+              {{ initialOf(person.display_name) }}
+            </span>
+            <p class="truncate text-sm font-medium">{{ person.display_name }}</p>
+          </li>
+          <li v-if="memberDirectory.length === 0" class="text-muted-foreground px-4 py-3.5 text-sm">
+            The owner keeps the member list private.
+          </li>
+        </ul>
+
+        <template v-else>
         <!-- Owner: add guest (FR-MEM-03) -->
         <form v-if="isOwner && !isArchived" class="flex gap-2" @submit.prevent="addGuest">
           <Input
@@ -351,6 +432,23 @@ async function confirmDeleteNote() {
               <Badge :variant="member.role === 'owner' ? 'default' : member.role === 'guest' ? 'outline' : 'secondary'">
                 {{ roleLabel(member.role) }}
               </Badge>
+              <!-- v2-14-17: editor-joiners carry the via-Explore badge
+                   (demotable; invited members are not). -->
+              <Badge v-if="member.via_public" variant="outline" class="text-muted-foreground">
+                via Explore
+              </Badge>
+              <!-- v2-14-17: editor-joiners (via_public) demote back to
+                   follower; invited members never demote (plan §1.4). -->
+              <Button
+                v-if="isOwner && member.via_public && !isArchived"
+                size="sm"
+                variant="ghost"
+                class="text-muted-foreground"
+                :data-testid="`demote-${member.id}`"
+                @click="runFollowerAction(demoteMemberRow, member.id)"
+              >
+                Demote
+              </Button>
               <Button
                 v-if="isOwner && member.role !== 'owner' && !isArchived"
                 size="sm"
@@ -370,11 +468,137 @@ async function confirmDeleteNote() {
             {{ leaving ? 'Leaving…' : 'Leave trip' }}
           </Button>
         </div>
+        </template>
+      </CardContent>
+    </Card>
+
+    <!-- ── v2-14-17: Followers (owner, plan §1.4) ───────────────────────
+         The approval queue + the joined-follower list, live via the
+         trip_followers realtime publication (D-PT-03). Queue rows carry
+         Approve/Decline; joined rows carry Remove/Promote (editor-mode
+         trips promote to a real member; via_public members demote back
+         from the member list's ellipses below). -->
+    <Card v-if="isOwner && !isArchived" data-testid="followers-card">
+      <CardHeader>
+        <CardTitle class="text-base">Followers</CardTitle>
+        <CardDescription>
+          People who found the trip on Explore
+          <template v-if="trip?.public_join_mode === 'approval'">and asked to join</template>.
+        </CardDescription>
+      </CardHeader>
+      <CardContent class="grid grid-cols-1 gap-3">
+        <p v-if="followerActionError" class="text-destructive text-sm" role="alert">
+          {{ followerActionError }}
+        </p>
+
+        <!-- The pending queue (approval mode). -->
+        <div v-if="pendingFollowers.length" data-testid="followers-pending">
+          <p class="mb-2 flex items-center gap-1.5 text-xs font-medium">
+            Requests
+            <span
+              class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-[10px] font-semibold text-muted-foreground tabular-nums"
+            >
+              {{ pendingFollowers.length }}
+            </span>
+          </p>
+          <ul class="divide-y divide-border/60 rounded-xl border border-border/60 bg-card/45">
+            <li
+              v-for="follower in pendingFollowers"
+              :key="follower.id"
+              class="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
+            >
+              <div class="flex min-w-0 items-center gap-3">
+                <span
+                  class="bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold"
+                  aria-hidden="true"
+                >
+                  {{ initialOf(follower.display_name) }}
+                </span>
+                <div class="min-w-0">
+                  <p class="truncate text-sm font-medium">{{ follower.display_name }}</p>
+                  <p class="text-muted-foreground text-xs">Asked to join</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  :data-testid="`approve-${follower.id}`"
+                  @click="runFollowerAction(approveFollower, follower.id)"
+                >
+                  Approve
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  @click="runFollowerAction(declineFollower, follower.id)"
+                >
+                  Decline
+                </Button>
+              </div>
+            </li>
+          </ul>
+        </div>
+
+        <!-- The joined followers. -->
+        <div v-if="joinedFollowers.length" data-testid="followers-joined">
+          <p class="mb-2 flex items-center gap-1.5 text-xs font-medium">
+            Following
+            <span
+              class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-[10px] font-semibold text-muted-foreground tabular-nums"
+            >
+              {{ joinedFollowers.length }}
+            </span>
+          </p>
+          <ul class="divide-y divide-border/60 rounded-xl border border-border/60 bg-card/45">
+            <li
+              v-for="follower in joinedFollowers"
+              :key="follower.id"
+              class="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
+            >
+              <div class="flex min-w-0 items-center gap-3">
+                <span
+                  class="bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold"
+                  aria-hidden="true"
+                >
+                  {{ initialOf(follower.display_name) }}
+                </span>
+                <div class="min-w-0">
+                  <p class="truncate text-sm font-medium">{{ follower.display_name }}</p>
+                  <p class="text-muted-foreground text-xs">View-only follower</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  @click="runFollowerAction(promoteFollower, follower.id)"
+                >
+                  Promote to member
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  class="text-muted-foreground"
+                  @click="runFollowerAction(removeFollower, follower.id)"
+                >
+                  Remove
+                </Button>
+              </div>
+            </li>
+          </ul>
+        </div>
+
+        <p
+          v-if="pendingFollowers.length === 0 && joinedFollowers.length === 0"
+          class="text-muted-foreground py-4 text-center text-sm"
+        >
+          No followers yet — publish the trip on Explore to be found.
+        </p>
       </CardContent>
     </Card>
 
     <!-- ── Notes (v2-14-10 → v2-14-12 restyle) ──────────────────── -->
-    <Card data-testid="notes-card">
+    <Card v-if="!isViewer" data-testid="notes-card">
       <CardHeader>
         <CardTitle class="text-base">Notes</CardTitle>
         <CardDescription>

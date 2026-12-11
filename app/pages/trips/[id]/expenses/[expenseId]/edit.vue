@@ -13,7 +13,7 @@ const supabase = useSupabase()
 const tripId = route.params.id as string
 const expenseId = route.params.expenseId as string
 
-const { trip, membersCanonical, load, currencyExponent } = useTripData(tripId)
+const { trip, membersCanonical, load, currencyExponent, isViewer } = useTripData(tripId)
 
 useSeoMeta({ title: 'Edit expense' })
 
@@ -71,7 +71,10 @@ function onSaved(expenseId: string) {
     <p v-if="loadError" class="text-destructive text-sm" role="alert">{{ loadError }}</p>
     <div v-if="loading" class="text-muted-foreground py-12 text-center text-sm">Loading expense…</div>
 
-    <div v-else-if="trip && existing">
+    <div v-else-if="isViewer" class="text-muted-foreground glass rounded-2xl border-dashed px-4 py-10 text-center text-sm">
+      You're only following this trip — expenses are read-only for you.
+    </div>
+    <div v-else-if="trip && existing && !isViewer">
       <ExpenseForm
         :trip="trip"
         :members="membersCanonical"

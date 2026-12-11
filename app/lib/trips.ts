@@ -129,6 +129,52 @@ export function initialOf(displayName: string): string {
   return (displayName.trim().charAt(0) || '?').toUpperCase()
 }
 
+/**
+ * v2-14-17 §3.1 — the ONLY trips columns the client may select. The
+ * invite_code column is revoked from authenticated (the migration's
+ * column-level grant), so a `select('*')` on trips fails with 42501;
+ * every trips read goes through this explicit list. The owner reads the
+ * invite code through the get_trip_invite_code RPC instead.
+ */
+export const TRIP_COLUMNS = [
+  'id',
+  'name',
+  'start_date',
+  'end_date',
+  'base_currency',
+  'owner_id',
+  'status',
+  'created_at',
+  'is_public',
+  'public_join_mode',
+  'public_joiner_role',
+  'public_max_joiners',
+  'public_show_itinerary',
+  'public_show_members',
+  'public_show_expenses',
+  'public_show_location',
+].join(',')
+
+/** The client-side shape of a TRIP_COLUMNS select (invite_code absent). */
+export type ClientTrip = {
+  id: string
+  name: string
+  start_date: string
+  end_date: string
+  base_currency: string
+  owner_id: string
+  status: 'active' | 'archived'
+  created_at: string
+  is_public: boolean
+  public_join_mode: 'open' | 'approval'
+  public_joiner_role: 'follower' | 'editor'
+  public_max_joiners: number | null
+  public_show_itinerary: boolean
+  public_show_members: boolean
+  public_show_expenses: boolean
+  public_show_location: boolean
+}
+
 /** Messages for the join screen states returned by get_invite_preview. */
 export const CAN_JOIN_MESSAGES = {
   ok: '',

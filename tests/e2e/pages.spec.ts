@@ -75,7 +75,16 @@ async function mockSupabase(route: Route) {
     return
   }
 
-  // RPCs by name.
+  // RPCs by name. v2-14-17: get_public_trip refuses unknown trips fast
+  // (the visitor path would otherwise wait on the real network).
+  if (url.includes('/rpc/get_public_trip')) {
+    await route.fulfill({
+      status: 404,
+      contentType: 'application/json',
+      body: JSON.stringify({ message: 'This trip is not public.' }),
+    })
+    return
+  }
   if (url.includes('/rpc/my_trips_summary')) {
     await route.fulfill({
       status: 200,

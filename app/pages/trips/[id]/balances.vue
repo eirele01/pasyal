@@ -139,6 +139,7 @@ const {
   isOwner,
   isArchived,
   currencyExponent,
+  isViewer,
 } = useTripData(tripId)
 
 useSeoMeta({ title: 'Balances' })
@@ -641,7 +642,7 @@ function prefillFromQueryExpense() {
 const confirming = ref('')
 
 function canConfirm(s: Settlement): boolean {
-  if (s.status !== 'recorded' || isArchived.value) return false
+  if (s.status !== 'recorded' || isArchived.value || isViewer.value) return false
   const iAmRecipient = members.value.find((m) => m.id === s.to_member_id)?.user_id === user.value?.id
   return iAmRecipient || isOwner.value
 }
@@ -667,7 +668,7 @@ const deleteTarget = ref<Settlement | null>(null)
 const deletingSettlement = ref(false)
 
 function canDelete(s: Settlement): boolean {
-  if (isArchived.value) return false
+  if (isArchived.value || isViewer.value) return false
   const iAmPayer = members.value.find((m) => m.id === s.from_member_id)?.user_id === user.value?.id
   return iAmPayer || isOwner.value
 }
@@ -697,7 +698,7 @@ async function deleteSettlement() {
 // dialog's From field and every Record button obey it, so a member can
 // never build a payment the database would reject.
 function canRecordFor(fromMemberId: string | undefined): boolean {
-  if (!fromMemberId || isArchived.value) return false
+  if (!fromMemberId || isArchived.value || isViewer.value) return false
   return fromMemberId === myMemberId.value || isOwner.value
 }
 
@@ -944,7 +945,7 @@ const drillNetCheck = computed(() => {
             <CardTitle class="text-base">Payments</CardTitle>
             <CardDescription>Recorded facts, not payments made by the app (BR-04).</CardDescription>
           </div>
-          <Button v-if="!isArchived" size="sm" @click="openRecord()">Record a payment</Button>
+          <Button v-if="!isArchived && !isViewer" size="sm" @click="openRecord()">Record a payment</Button>
         </CardHeader>
         <!-- v2-14-9: grid-cols-1 — grid-blowout guard (see the header note). -->
         <CardContent class="grid grid-cols-1 gap-2">

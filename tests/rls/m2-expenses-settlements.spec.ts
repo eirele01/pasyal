@@ -204,8 +204,9 @@ describe.skipIf(!CAN_RUN)('M2 expenses and settlement core (hosted)', () => {
     matrixTripId = created.tripId
     matrixMembers = created.memberIds
 
-    const { data: trip } = await alice.from('trips').select('invite_code').eq('id', matrixTripId).single()
-    const { error: joinError } = await bob.rpc('join_trip_by_invite', { p_code: trip!.invite_code })
+    // v2-14-17 §3.1: the code is owner-only — fetched through the RPC.
+    const { data: tripCode } = await alice.rpc('get_trip_invite_code', { p_trip_id: matrixTripId })
+    const { error: joinError } = await bob.rpc('join_trip_by_invite', { p_code: tripCode! })
     if (joinError) throw new Error(`bob join failed: ${joinError.message}`)
     const { data: bobMember } = await bob
       .from('trip_members')
