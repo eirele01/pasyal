@@ -31,7 +31,7 @@
 -- ══════════════════════════════════════════════════════════════════════
 
 BEGIN;
-SELECT plan(223);
+SELECT plan(284);
 
 -- Fixture identifiers (deterministic, so the assertions can reference them)
 --   alice : 00000000-0000-4000-8000-000000000001  (trip owner + member)
@@ -2728,6 +2728,750 @@ SELECT is(
   'without a JWT the trigger leaves created_by NULL (service path — the footer fallback covers it)'
 );
 
+
+-- ─── v2-14-17: Public Trips — the privacy wall, capacity, queue ────────
+-- Fixtures: ana (owner, publishes pt1), ben (stranger → follower →
+-- promoted → demoted), carl (requester, then capacity casualty), dan
+-- (INVITED member — never demotable), ella (follower who gets removed),
+-- frank (editor-mode joiner on pt2). pt1: open/follower/capacity 2/
+-- expenses ON, everything else OFF. pt2: approval/editor/members ON.
+-- pt3: ended-but-active. All accounts email-verified (FR-AUTH-09).
+
+SELECT set_config('role', 'postgres', true);
+SELECT set_config('request.jwt.claims', '', true);
+
+INSERT INTO auth.users (id, email, encrypted_password, email_confirmed_at)
+VALUES
+  ('00000000-0000-4000-8000-000000000011', 'pt-ana@example.test', 'x', now()),
+  ('00000000-0000-4000-8000-000000000012', 'pt-ben@example.test', 'x', now()),
+  ('00000000-0000-4000-8000-000000000013', 'pt-carl@example.test', 'x', now()),
+  ('00000000-0000-4000-8000-000000000014', 'pt-dan@example.test', 'x', now()),
+  ('00000000-0000-4000-8000-000000000015', 'pt-ella@example.test', 'x', now()),
+  ('00000000-0000-4000-8000-000000000016', 'pt-frank@example.test', 'x', now());
+
+INSERT INTO public.trips (id, name, start_date, end_date, base_currency, owner_id)
+VALUES
+  ('00000000-0000-4000-8000-0000000000d1', 'Public Palawan', '2027-04-01', '2027-04-06', 'PHP',
+   '00000000-0000-4000-8000-000000000011'),
+  ('00000000-0000-4000-8000-0000000000dd', 'Private Siargao', '2027-06-01', '2027-06-03', 'PHP',
+   '00000000-0000-4000-8000-000000000011'),
+  ('00000000-0000-4000-8000-0000000000d9', 'Editor Cebu', '2027-05-01', '2027-05-04', 'PHP',
+   '00000000-0000-4000-8000-000000000011'),
+  ('00000000-0000-4000-8000-0000000000da', 'Ended El Nido', current_date - 10, current_date - 5, 'PHP',
+   '00000000-0000-4000-8000-000000000011');
+
+INSERT INTO public.trip_members (id, trip_id, user_id, display_name, role)
+VALUES
+  ('00000000-0000-4000-8000-0000000000d2', '00000000-0000-4000-8000-0000000000d1',
+   '00000000-0000-4000-8000-000000000011', 'Ana PT', 'owner'),
+  ('00000000-0000-4000-8000-0000000000d3', '00000000-0000-4000-8000-0000000000d1',
+   '00000000-0000-4000-8000-000000000014', 'Dan PT', 'member');
+
+INSERT INTO public.expenses (id, trip_id, title, category, expense_date, currency,
+                              amount_minor, base_amount_minor, split_type, created_by)
+VALUES ('00000000-0000-4000-8000-0000000000db',
+        '00000000-0000-4000-8000-0000000000d1', 'Villa deposit', 'lodging', '2027-04-02', 'PHP',
+        700000, 700000, 'equal', '00000000-0000-4000-8000-000000000011');
+INSERT INTO public.expense_payers (expense_id, member_id, amount_minor)
+VALUES ('00000000-0000-4000-8000-0000000000db', '00000000-0000-4000-8000-0000000000d2', 700000);
+INSERT INTO public.expense_splits (expense_id, member_id, owed_base_minor)
+VALUES ('00000000-0000-4000-8000-0000000000db', '00000000-0000-4000-8000-0000000000d2', 350000),
+       ('00000000-0000-4000-8000-0000000000db', '00000000-0000-4000-8000-0000000000d3', 350000);
+
+UPDATE public.trips
+   SET is_public = true, public_max_joiners = 2, public_show_expenses = true
+ WHERE id = '00000000-0000-4000-8000-0000000000d1';
+
+-- ─── PT.A. Explore listing + the wall matrix (ben = stranger) ─────────
+
+SELECT set_config('role', 'authenticated', true);
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000012","role":"authenticated"}',
+  true
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.explore_trips(12, 0, null, 'newest')),
+  1,
+  'Explore lists the one public active trip (PT explore_trips)'
+);
+
+SELECT is(
+  (SELECT my_state FROM public.explore_trips(12, 0, null, 'newest')
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  'none',
+  'a stranger''s my_state is none (PT explore_trips)'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.expenses
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  1,
+  'a stranger reads expenses on a public trip with the toggle ON (PT wall allowed)'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.expense_payers
+    WHERE expense_id = '00000000-0000-4000-8000-0000000000db'),
+  1,
+  'the stranger also reads the expense''s payers (child rows follow the toggle)'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.itinerary_days
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  0,
+  'itinerary stays hidden with its toggle OFF (PT wall denied)'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.trip_members
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  0,
+  'the member list stays hidden with its toggle OFF (PT wall denied)'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.activity_log
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  0,
+  'activity_log is never public, whatever the toggles (PT wall)'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.trip_notes
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  0,
+  'trip_notes are never public either (members-only)'
+);
+
+-- ─── PT.B. invite_code hardening (v2-14-17 §3.1) ──────────────────────
+-- The column checks run as ANA (a member — the row is RLS-visible to her,
+-- so the column privilege is what fails). ben keeps the row-invisibility
+-- check after her.
+
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000011","role":"authenticated"}',
+  true
+);
+
+SELECT throws_ok(
+  $sql$
+    SELECT invite_code FROM public.trips
+     WHERE id = '00000000-0000-4000-8000-0000000000d1'
+  $sql$,
+  '42501',
+  'even a MEMBER cannot SELECT the invite_code column anymore (owner-only after the revoke)'
+);
+
+SELECT throws_ok(
+  $sql$
+    SELECT * FROM public.trips WHERE id = '00000000-0000-4000-8000-0000000000d1'
+  $sql$,
+  '42501',
+  'star-selects on trips fail for every authenticated user after the column revoke (TRIP_COLUMNS audit)'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.trips
+    WHERE id = '00000000-0000-4000-8000-0000000000d1'),
+  1,
+  'a member reads her trip row with explicit columns (the TRIP_COLUMNS pattern)'
+);
+
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000014","role":"authenticated"}',
+  true
+);
+
+SELECT throws_ok(
+  $sql$
+    SELECT public.get_trip_invite_code('00000000-0000-4000-8000-0000000000d1')
+  $sql$,
+  'Only the trip owner can see the invite code.',
+  'the RPC refuses a mere member (dan) — the invite code is owner-only knowledge'
+);
+
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000012","role":"authenticated"}',
+  true
+);
+
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000012","role":"authenticated"}',
+  true
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.trips
+    WHERE id = '00000000-0000-4000-8000-0000000000d1'),
+  0,
+  'a non-member reads no trips row at all (no public read policy, by design)'
+);
+
+-- ─── PT.C. Writes stay member/RPC-only ─────────────────────────────────
+
+SELECT throws_ok(
+  $sql$
+    INSERT INTO public.expenses (trip_id, title, category, expense_date, currency,
+                                 amount_minor, base_amount_minor, split_type, created_by)
+    VALUES ('00000000-0000-4000-8000-0000000000d1', 'Sneaky', 'other', '2027-04-03', 'PHP',
+            100, 100, 'equal', '00000000-0000-4000-8000-000000000012')
+  $sql$,
+  '42501',
+  'a stranger cannot write expenses into a public trip (writes never open)'
+);
+
+SELECT throws_ok(
+  $sql$
+    INSERT INTO public.trip_followers (trip_id, user_id, status)
+    VALUES ('00000000-0000-4000-8000-0000000000d1', '00000000-0000-4000-8000-000000000012', 'joined')
+  $sql$,
+  '42501',
+  'raw follower inserts are denied — join is RPC-only (PT hardening)'
+);
+
+-- ─── PT.D. The visitor header: curated fields + member directory ──────
+
+SELECT is(
+  (SELECT jsonb_array_length(public.get_public_trip('00000000-0000-4000-8000-0000000000d1') -> 'members')),
+  2,
+  'get_public_trip returns the curated member directory (D-PT-10: readable names with Members OFF)'
+);
+
+SELECT is(
+  (SELECT public.get_public_trip('00000000-0000-4000-8000-0000000000d1') ->> 'my_state'),
+  'none',
+  'the visitor header reports the stranger''s state'
+);
+
+-- ─── PT.E. Join → follower (open mode) ─────────────────────────────────
+
+SELECT lives_ok(
+  $sql$
+    SELECT public.join_public_trip('00000000-0000-4000-8000-0000000000d1')
+  $sql$,
+  'a verified stranger joins the open public trip (becomes a follower)'
+);
+
+SELECT is(
+  (SELECT my_state FROM public.explore_trips(12, 0, null, 'newest')
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  'follower',
+  'the card now shows my_state follower'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.trip_followers
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  1,
+  'ben sees his own follower row (self-select policy)'
+);
+
+SELECT lives_ok(
+  $sql$
+    SELECT count(*) FROM public.member_balances('00000000-0000-4000-8000-0000000000d1')
+  $sql$,
+  'the Balances tab serves a joined follower when Expenses is ON (D-PT-01: one money switch)'
+);
+
+SELECT throws_ok(
+  $sql$
+    SELECT public.join_public_trip('00000000-0000-4000-8000-0000000000d1')
+  $sql$,
+  'You already follow this trip.',
+  'joining twice is rejected (PT guard)'
+);
+
+-- ─── PT.F. Anonymous users see nothing ────────────────────────────────
+
+SELECT set_config('role', 'anon', true);
+SELECT set_config('request.jwt.claims', '', true);
+
+SELECT throws_ok(
+  $sql$
+    SELECT count(*) FROM public.explore_trips(12, 0, null, 'newest')
+  $sql$,
+  '42501',
+  'anon cannot even execute explore_trips (no signed-out data path)'
+);
+
+SELECT set_config('role', 'authenticated', true);
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000012","role":"authenticated"}',
+  true
+);
+
+-- ─── PT.G. The queue: pending blocks join, cancel, approval, decline ──
+
+SELECT set_config('role', 'postgres', true);
+SELECT set_config('request.jwt.claims', '', true);
+UPDATE public.trips SET public_join_mode = 'approval'
+ WHERE id = '00000000-0000-4000-8000-0000000000d1';
+
+SELECT set_config('role', 'authenticated', true);
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000013","role":"authenticated"}',
+  true
+);
+
+SELECT throws_ok(
+  $sql$
+    SELECT public.join_public_trip('00000000-0000-4000-8000-0000000000d1')
+  $sql$,
+  'This trip requires the owner''s approval to join.',
+  'join is refused on an approval-mode trip (mode guard)'
+);
+
+SELECT lives_ok(
+  $sql$
+    SELECT public.request_join_public_trip('00000000-0000-4000-8000-0000000000d1')
+  $sql$,
+  'carl requests to join (pending row created)'
+);
+
+SELECT is(
+  (SELECT my_state FROM public.explore_trips(12, 0, null, 'newest')
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  'pending',
+  'the card shows my_state pending for the requester'
+);
+
+SELECT set_config('role', 'postgres', true);
+SELECT set_config('request.jwt.claims', '', true);
+UPDATE public.trips SET public_join_mode = 'open'
+ WHERE id = '00000000-0000-4000-8000-0000000000d1';
+
+SELECT set_config('role', 'authenticated', true);
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000013","role":"authenticated"}',
+  true
+);
+
+SELECT throws_ok(
+  $sql$
+    SELECT public.join_public_trip('00000000-0000-4000-8000-0000000000d1')
+  $sql$,
+  'Your request is already pending — cancel it first.',
+  'a pending request blocks a later join (PT guard)'
+);
+
+SELECT lives_ok(
+  $sql$
+    SELECT public.cancel_join_request('00000000-0000-4000-8000-0000000000d1')
+  $sql$,
+  'the requester cancels, freeing the join path'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.trip_followers
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'
+      AND user_id = '00000000-0000-4000-8000-000000000013'),
+  0,
+  'the cancelled request is gone'
+);
+
+-- ─── PT.H. Capacity: 2 joiners max on pt1 ─────────────────────────────
+
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000015","role":"authenticated"}',
+  true
+);
+
+SELECT lives_ok(
+  $sql$
+    SELECT public.join_public_trip('00000000-0000-4000-8000-0000000000d1')
+  $sql$,
+  'ella takes the second slot (capacity 2: ben + ella)'
+);
+
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000013","role":"authenticated"}',
+  true
+);
+
+SELECT is(
+  (SELECT is_full FROM public.explore_trips(12, 0, null, 'newest')
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  true,
+  'the card reports the trip as full (2/2 joiners)'
+);
+
+SELECT throws_ok(
+  $sql$
+    SELECT public.join_public_trip('00000000-0000-4000-8000-0000000000d1')
+  $sql$,
+  'This public trip is full.',
+  'joining a full public trip is rejected (capacity guard)'
+);
+
+-- ─── PT.I. Owner-only queue management ─────────────────────────────────
+
+-- The follower row is only visible to members or its owner, so ben (a
+-- follower himself) looks the id up as the superuser first — the guard
+-- under test is remove_follower's owner check, not row visibility.
+SELECT set_config('role', 'postgres', true);
+SELECT set_config('request.jwt.claims', '', true);
+SELECT set_config(
+  'pt.follower_id',
+  (SELECT id::text FROM public.trip_followers
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'
+      AND user_id = '00000000-0000-4000-8000-000000000015'),
+  true
+);
+
+SELECT set_config('role', 'authenticated', true);
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000012","role":"authenticated"}',
+  true
+);
+
+SELECT throws_ok(
+  $sql$
+    SELECT public.remove_follower(current_setting('pt.follower_id')::uuid)
+  $sql$,
+  'Only the trip owner can remove followers.',
+  'a follower cannot remove other followers (owner-only guard)'
+);
+
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000011","role":"authenticated"}',
+  true
+);
+
+SELECT lives_ok(
+  $sql$
+    SELECT public.remove_follower(current_setting('pt.follower_id')::uuid)
+  $sql$,
+  'the owner removes the follower (owner path)'
+);
+
+SELECT set_config('role', 'postgres', true);
+SELECT set_config('request.jwt.claims', '', true);
+SELECT is(
+  (SELECT count(*)::int FROM public.trip_followers
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'
+      AND user_id = '00000000-0000-4000-8000-000000000015'),
+  0,
+  'ella''s follower row is gone after removal'
+);
+
+-- ─── PT.J. Promote / demote, and the invited-member boundary ──────────
+
+SELECT lives_ok(
+  $sql$
+    SELECT public.promote_follower(
+      (SELECT id FROM public.trip_followers
+        WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'
+          AND user_id = '00000000-0000-4000-8000-000000000012'))
+  $sql$,
+  'the owner promotes ben to a full member (ana persona)'
+);
+
+SELECT is(
+  (SELECT via_public FROM public.trip_members
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'
+      AND user_id = '00000000-0000-4000-8000-000000000012'),
+  true,
+  'the promoted member row is flagged via_public (demotable)'
+);
+
+SELECT set_config('role', 'authenticated', true);
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000012","role":"authenticated"}',
+  true
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.trip_members
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  3,
+  'promoted to member, ben now sees the full member list (member branch)'
+);
+
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000011","role":"authenticated"}',
+  true
+);
+
+SELECT lives_ok(
+  $sql$
+    SELECT public.demote_member(
+      (SELECT id FROM public.trip_members
+        WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'
+          AND user_id = '00000000-0000-4000-8000-000000000012'))
+  $sql$,
+  'the owner demotes ben back to follower (ana persona)'
+);
+
+SELECT throws_ok(
+  $sql$
+    SELECT public.demote_member(
+      (SELECT id FROM public.trip_members
+        WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'
+          AND user_id = '00000000-0000-4000-8000-000000000014'))
+  $sql$,
+  'Only members who joined through Explore can be demoted.',
+  'an INVITED member is never demotable (the pt1 boundary)'
+);
+
+SELECT set_config('role', 'postgres', true);
+SELECT set_config('request.jwt.claims', '', true);
+SELECT is(
+  (SELECT count(*)::int FROM public.trip_followers
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'
+      AND user_id = '00000000-0000-4000-8000-000000000012'
+      AND status = 'joined'),
+  1,
+  'ben''s follower row came back as joined after demotion'
+);
+
+-- ─── PT.K. Unpublish: follower access survives, pending is dropped ─────
+
+SELECT set_config('role', 'postgres', true);
+SELECT set_config('request.jwt.claims', '', true);
+UPDATE public.trips SET public_join_mode = 'approval'
+ WHERE id = '00000000-0000-4000-8000-0000000000d1';
+
+SELECT set_config('role', 'authenticated', true);
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000016","role":"authenticated"}',
+  true
+);
+
+SELECT lives_ok(
+  $sql$
+    SELECT public.request_join_public_trip('00000000-0000-4000-8000-0000000000d1')
+  $sql$,
+  'frank queues a request right before the unpublish'
+);
+
+SELECT set_config('role', 'postgres', true);
+SELECT set_config('request.jwt.claims', '', true);
+UPDATE public.trips SET is_public = false
+ WHERE id = '00000000-0000-4000-8000-0000000000d1';
+
+SELECT is(
+  (SELECT count(*)::int FROM public.trip_followers
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'
+      AND status = 'pending'),
+  0,
+  'unpublishing drops pending requests (trips_unpublish_cleanup)'
+);
+
+SELECT set_config('role', 'authenticated', true);
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000012","role":"authenticated"}',
+  true
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.expenses
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  1,
+  'a JOINED follower keeps reading after the trip is unpublished (access survives)'
+);
+
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000013","role":"authenticated"}',
+  true
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.expenses
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  0,
+  'a mere stranger loses access when the trip is unpublished'
+);
+
+-- ─── PT.L. Archive revokes follower access (the Rev 3 regression) ─────
+
+SELECT set_config('role', 'postgres', true);
+SELECT set_config('request.jwt.claims', '', true);
+UPDATE public.trips SET is_public = true, status = 'archived'
+ WHERE id = '00000000-0000-4000-8000-0000000000d1';
+
+SELECT set_config('role', 'authenticated', true);
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000012","role":"authenticated"}',
+  true
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.expenses
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  0,
+  'archiving revokes the follower''s access — the wall checks status (Rev 3 fix)'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.explore_trips(12, 0, null, 'newest')
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d1'),
+  0,
+  'an archived trip vanishes from Explore'
+);
+
+-- ─── PT.M. Editor-mode trip: approve → real member via_public ──────────
+
+SELECT set_config('role', 'postgres', true);
+SELECT set_config('request.jwt.claims', '', true);
+UPDATE public.trips
+   SET is_public = true, public_join_mode = 'approval',
+       public_joiner_role = 'editor', public_show_members = true
+ WHERE id = '00000000-0000-4000-8000-0000000000d9';
+
+INSERT INTO public.trip_members (id, trip_id, user_id, display_name, role)
+VALUES ('00000000-0000-4000-8000-0000000000d4', '00000000-0000-4000-8000-0000000000d9',
+        '00000000-0000-4000-8000-000000000011', 'Ana PT', 'owner');
+
+SELECT set_config('role', 'authenticated', true);
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000016","role":"authenticated"}',
+  true
+);
+
+SELECT lives_ok(
+  $sql$
+    SELECT public.request_join_public_trip('00000000-0000-4000-8000-0000000000d9')
+  $sql$,
+  'frank requests to join the editor-mode trip'
+);
+
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000011","role":"authenticated"}',
+  true
+);
+
+SELECT lives_ok(
+  $sql$
+    SELECT public.approve_join_request(
+      (SELECT id FROM public.trip_followers
+        WHERE trip_id = '00000000-0000-4000-8000-0000000000d9'
+          AND user_id = '00000000-0000-4000-8000-000000000016'))
+  $sql$,
+  'the owner approves frank — the editor path turns him into a real member'
+);
+
+SELECT set_config('role', 'postgres', true);
+SELECT set_config('request.jwt.claims', '', true);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.trip_members
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d9'
+      AND user_id = '00000000-0000-4000-8000-000000000016'),
+  1,
+  'the approved editor-joiner became a trip_members row'
+);
+
+SELECT is(
+  (SELECT via_public FROM public.trip_members
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d9'
+      AND user_id = '00000000-0000-4000-8000-000000000016'),
+  true,
+  'the approved member is flagged via_public (the 20-cap applies, demotable)'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.trip_followers
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000d9'),
+  0,
+  'the follower row was consumed by the promotion-to-member'
+);
+
+-- ─── PT.N. Ended trips: not listed, not joinable, still readable ──────
+
+SELECT set_config('role', 'postgres', true);
+SELECT set_config('request.jwt.claims', '', true);
+UPDATE public.trips SET is_public = true
+ WHERE id = '00000000-0000-4000-8000-0000000000da';
+
+SELECT set_config('role', 'authenticated', true);
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000012","role":"authenticated"}',
+  true
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.explore_trips(12, 0, null, 'newest')
+    WHERE trip_id = '00000000-0000-4000-8000-0000000000da'),
+  0,
+  'an ended trip is not listed on Explore (not-ended filter)'
+);
+
+SELECT is(
+  (SELECT (public.get_public_trip('00000000-0000-4000-8000-0000000000da') ->> 'ended')::boolean),
+  true,
+  'a public ended trip is still readable by direct link (deliberate)'
+);
+
+SELECT throws_ok(
+  $sql$
+    SELECT public.join_public_trip('00000000-0000-4000-8000-0000000000da')
+  $sql$,
+  'This trip already ended.',
+  'joining an ended trip is refused (not-ended guard)'
+);
+
+SELECT throws_ok(
+  $sql$
+    SELECT public.get_public_trip('00000000-0000-4000-8000-0000000000dd')
+  $sql$,
+  'This trip is not public.',
+  'the visitor header refuses a private trip (the PT fixture, never published)'
+);
+
+-- ─── PT.O. Unverified accounts cannot join (FR-AUTH-09 rides along) ───
+
+SELECT set_config('role', 'postgres', true);
+SELECT set_config('request.jwt.claims', '', true);
+UPDATE auth.users SET email_confirmed_at = null
+ WHERE id = '00000000-0000-4000-8000-000000000013';
+
+-- d9 is still active + public (approval/editor): the email guard fires
+-- before the mode check, so the unverified account gets the email error.
+SELECT set_config('role', 'authenticated', true);
+SELECT set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000013","role":"authenticated"}',
+  true
+);
+
+SELECT throws_ok(
+  $sql$
+    SELECT public.join_public_trip('00000000-0000-4000-8000-0000000000d9')
+  $sql$,
+  'Please confirm your email address before joining a trip.',
+  'the verified-email guard governs public joins too (FR-AUTH-09)'
+);
+
+SELECT is(
+  (SELECT count(*)::int FROM public.trip_followers
+    WHERE user_id = '00000000-0000-4000-8000-000000000013'),
+  0,
+  'the unverified join left no row behind'
+);
+
 -- ─── 2026-11-11 hotfix: explicit Data API grants ────────────────────────
 -- Supabase changelog 45329: new public tables are no longer auto-granted
 -- to anon/authenticated/service_role, so migration
@@ -2745,7 +3489,23 @@ SELECT is(
                THEN has_table_privilege('authenticated', 'public.' || tablename, 'SELECT')
                ELSE false END),
   14,
-  'authenticated can SELECT every public table through the Data API (42501 hotfix; 14 since trip_notes, v2-14-10)'
+  'authenticated table-level SELECT on the 15 public tables minus trips (column-scoped since v2-14-17; trip_followers joins the list)'
+);
+
+SELECT ok(
+  has_column_privilege('authenticated', 'public.trips', 'id', 'SELECT')
+    AND has_column_privilege('authenticated', 'public.trips', 'name', 'SELECT')
+    AND has_column_privilege('authenticated', 'public.trips', 'is_public', 'SELECT')
+    AND NOT has_column_privilege('authenticated', 'public.trips', 'invite_code', 'SELECT'),
+  'trips SELECT is column-scoped for authenticated: every column except invite_code (v2-14-17 §3.1)'
+);
+
+SELECT ok(
+  has_table_privilege('authenticated', 'public.trip_followers', 'SELECT')
+    AND NOT has_table_privilege('authenticated', 'public.trip_followers', 'INSERT')
+    AND NOT has_table_privilege('authenticated', 'public.trip_followers', 'UPDATE')
+    AND NOT has_table_privilege('authenticated', 'public.trip_followers', 'DELETE'),
+  'trip_followers is SELECT-only for authenticated — every write is RPC-only (v2-14-17)'
 );
 
 -- The CASE guard matters: Postgres may evaluate WHERE terms in any order,
@@ -2760,7 +3520,7 @@ SELECT is(
                     AND has_table_privilege('authenticated', 'public.' || tablename, 'UPDATE')
                ELSE false END),
   13,
-  'authenticated INSERT/DELETE everywhere; table-level UPDATE on all but trip_members (D9 column grant; 13 since trip_notes, v2-14-10)'
+  'authenticated INSERT/DELETE on 13 of 15 — trip_members is column-scoped (D9) and trip_followers is read-only (v2-14-17)'
 );
 
 SELECT ok(
@@ -2781,8 +3541,8 @@ SELECT is(
                     AND has_table_privilege('service_role', 'public.' || tablename, 'UPDATE')
                     AND has_table_privilege('service_role', 'public.' || tablename, 'DELETE')
                ELSE false END),
-  14,
-  'service_role keeps full table privileges (admin/server path, full UPDATE incl. trip_members; 14 since trip_notes, v2-14-10)'
+  15,
+  'service_role keeps full table privileges on all 15 public tables incl. trip_followers (v2-14-17)'
 );
 
 SELECT is(
@@ -2801,6 +3561,14 @@ SELECT ok(
   has_function_privilege('authenticated', 'public.is_trip_member(uuid)', 'EXECUTE')
     AND has_function_privilege('authenticated', 'public.is_trip_owner(uuid)', 'EXECUTE'),
   'authenticated can execute the RLS helper functions (explicit grant)'
+);
+
+SELECT ok(
+  has_function_privilege('authenticated', 'public.is_trip_follower(uuid)', 'EXECUTE')
+    AND has_function_privilege('authenticated', 'public.trip_public_section_visible(uuid, text)', 'EXECUTE')
+    AND has_function_privilege('authenticated', 'public.member_sharing_enabled(uuid)', 'EXECUTE')
+    AND has_function_privilege('authenticated', 'public.location_channel_publicly_readable()', 'EXECUTE'),
+  'authenticated can execute the v2-14-17 wall helper functions (policy expressions)'
 );
 
 SELECT * FROM finish();

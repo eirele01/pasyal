@@ -1,4 +1,6 @@
-import type { Trip, TripMember } from '~/types/database.types'
+import type { ClientTrip } from '~/lib/trips'
+import { TRIP_COLUMNS } from '~/lib/trips'
+import type { PublicTripData, PublicMemberDirEntry, Trip, TripMember } from '~/types/database.types'
 import {
   browserOffline,
   isNetworkError,
@@ -21,6 +23,19 @@ import {
  * M5 (FR-PWA-03): every successful load is snapshotted to localStorage;
  * when a load fails because the device is offline, the snapshot is
  * restored and `stale` goes true so screens can say "possibly outdated".
+ *
+ * v2-14-17 (Public Trips, plan §3.1/§4):
+ *   * trips reads go through the explicit TRIP_COLUMNS list — the
+ *     invite_code column is revoked from authenticated, so star-selects
+ *     fail with 42501 (the app never selects it; the owner reads the
+ *     code through get_trip_invite_code);
+ *   * a non-member (visitor or joined follower) gets the curated
+ *     get_public_trip header instead: `viewer` names the relationship,
+ *     `publicTrip` carries the owner's section toggles + counts, and
+ *     `memberDirectory` keeps expense/balance rows readable when the
+ *     Members toggle is OFF (D-PT-10). Tab pages hide every write
+ *     affordance while `isViewer` is true (the read-only render mode,
+ *     plan §4.1).
  */
 export function useTripData(tripId: string) {
   const supabase = useSupabase()
@@ -31,6 +46,11 @@ export function useTripData(tripId: string) {
   const loading = useState(`trip:${tripId}:loading`, () => true)
   const stale = useState(`trip:${tripId}:stale`, () => false)
   const currencyExponent = useState(`trip:${tripId}:exponent`, () => 2)
+
+  // ── v2-14-17: the viewer relationship + the curated public header ──
+  type Viewer = 'member' | 'follower' | 'visitor' | null
+  const viewer = useState<Viewer>(`trip:${tripId}:viewer`, () => null)
+  const publicTrip = useState<PublicTripData | null>(`trip:${tripId}:public`, () => null)
 
   async function load() {
     // FR-PWA-03 fast path: when the browser says there is no connection,
@@ -44,17 +64,36 @@ export function useTripData(tripId: string) {
       if (snap) {
         trip.value = snap.data.trip
         members.value = snap.data.members
+        viewer.value = 'member'
+        publicTrip.value = readSnapshot<PublicTripData>(
+          window.localStorage,
+          snapshotKey('public-trip', tripId),
+        )?.data ?? null
         stale.value = true
         loading.value = false
         return
       }
       trip.value = null
+      publicTrip.value =
+        readSnapshot<PublicTripData>(window.localStorage, snapshotKey('public-trip', tripId))
+          ?.data ?? null
+      viewer.value = publicTrip.value
+        ? publicTrip.value.my_state === 'follower'
+          ? 'follower'
+          : 'visitor'
+        : null
+      members.value = []
+      stale.value = true
       loading.value = false
       return
     }
 
     const [{ data: tripRow, error: tripError }, { data: memberRows }] = await Promise.all([
-      supabase.from('trips').select('*').eq('id', tripId).maybeSingle(),
+      // v2-14-17: explicit columns — star-selects on trips fail after the
+      // invite_code column revoke (§3.1 TRIP_COLUMNS audit).
+      // The cast keeps supabase-js's Query-string typing satisfied while the
+      // explicit column list above stays the source of truth.
+      supabase.from('trips').select(TRIP_COLUMNS as '*').eq('id', tripId).maybeSingle(),
       supabase
         .from('trip_members')
         .select('*')
@@ -73,25 +112,75 @@ export function useTripData(tripId: string) {
         if (snap) {
           trip.value = snap.data.trip
           members.value = snap.data.members
+          viewer.value = 'member'
+          publicTrip.value = readSnapshot<PublicTripData>(
+            window.localStorage,
+            snapshotKey('public-trip', tripId),
+          )?.data ?? null
           stale.value = true
           loading.value = false
           return
         }
       }
+
+      // v2-14-17: not a member → maybe a public trip (or a joined
+      // follower). The curated RPC carries the header + toggles + the
+      // member directory; unknown/private trips land as "not found".
+      const { data: publicRow, error: publicError } = await supabase.rpc('get_public_trip', {
+        p_trip_id: tripId,
+      })
+      if (!publicError && publicRow) {
+        trip.value = null
+        members.value = []
+        publicTrip.value = publicRow
+        viewer.value =
+          publicRow.my_state === 'follower' ? 'follower' : publicRow.my_state === 'member' || publicRow.my_state === 'owner' ? 'member' : 'visitor'
+        stale.value = false
+        loading.value = false
+        if (import.meta.client) {
+          saveSnapshot(
+            window.localStorage,
+            snapshotKey('public-trip', tripId),
+            publicRow,
+            Date.now(),
+          )
+        }
+        return
+      }
+      if (import.meta.client && isNetworkError(publicError?.message)) {
+        const snap = readSnapshot<PublicTripData>(
+          window.localStorage,
+          snapshotKey('public-trip', tripId),
+        )
+        if (snap) {
+          publicTrip.value = snap.data
+          viewer.value = snap.data.my_state === 'follower' ? 'follower' : 'visitor'
+          stale.value = true
+          loading.value = false
+          return
+        }
+      }
+
       trip.value = null
+      members.value = []
+      publicTrip.value = null
+      viewer.value = null
       loading.value = false
       return
     }
 
-    trip.value = tripRow
+    trip.value = tripRow as Trip
     members.value = memberRows ?? []
+    viewer.value = 'member'
+    // A member never needs the visitor header; drop any stale copy.
+    publicTrip.value = null
     stale.value = false
 
     if (import.meta.client) {
       saveSnapshot(
         window.localStorage,
         snapshotKey('trip', tripId),
-        { trip: tripRow, members: memberRows ?? [] },
+        { trip: tripRow as ClientTrip, members: memberRows ?? [] },
         Date.now(),
       )
     }
@@ -114,7 +203,15 @@ export function useTripData(tripId: string) {
     () => members.value.find((m) => m.user_id === user.value?.id) ?? null,
   )
   const isOwner = computed(() => myMembership.value?.role === 'owner')
-  const isArchived = computed(() => trip.value?.status === 'archived')
+  const isArchived = computed(
+    () => trip.value?.status === 'archived' || publicTrip.value?.status === 'archived',
+  )
+
+  /**
+   * v2-14-17: true for visitors and joined followers — the tab pages'
+   * read-only render mode hides every write affordance (plan §4.1).
+   */
+  const isViewer = computed(() => viewer.value === 'follower' || viewer.value === 'visitor')
 
   /** §6.2 stable member ordering: joined_at, then id. */
   const membersCanonical = computed(() =>
@@ -124,15 +221,24 @@ export function useTripData(tripId: string) {
     ),
   )
 
+  /** The curated directory for non-members (D-PT-10), empty for members. */
+  const memberDirectory = computed<PublicMemberDirEntry[]>(() =>
+    viewer.value === 'member' ? [] : (publicTrip.value?.members ?? []),
+  )
+
+  /** Display name by member id — members first, then the directory. */
   const memberName = computed(
     () => (memberId: string) =>
-      members.value.find((m) => m.id === memberId)?.display_name ?? 'Unknown',
+      members.value.find((m) => m.id === memberId)?.display_name ??
+      memberDirectory.value.find((m) => m.id === memberId)?.display_name ??
+      'Unknown',
   )
 
   return {
     trip,
     members,
     membersCanonical,
+    memberDirectory,
     memberName,
     loading,
     stale,
@@ -140,6 +246,9 @@ export function useTripData(tripId: string) {
     myMembership,
     isOwner,
     isArchived,
+    viewer,
+    publicTrip,
+    isViewer,
     currencyExponent,
   }
 }

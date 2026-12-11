@@ -16,6 +16,11 @@
  */
 import { formatDateRange, myBalanceLabel } from '~/lib/trips'
 import {
+  joinerCountLabel,
+  joinModeLabel,
+  EXPLORE_STRIP_SIZE,
+} from '~/lib/publicTrips'
+import {
   OFFLINE_NO_SNAPSHOT,
   browserOffline,
   isNetworkError,
@@ -24,7 +29,7 @@ import {
   saveSnapshot,
   snapshotKey,
 } from '~/lib/offline'
-import type { MyTripSummaryRow } from '~/types/database.types'
+import type { ExploreTripRow, MyTripSummaryRow } from '~/types/database.types'
 
 definePageMeta({ middleware: 'auth' })
 useSeoMeta({ title: 'Your trips' })
@@ -46,6 +51,54 @@ const loadError = ref('')
 const stale = ref(false)
 /** True when the offline list was rebuilt from per-trip snapshots (v2.11). */
 const reconstructed = ref(false)
+
+// ── v2-14-17: the "Discover public trips" strip (plan §1.2) ────────
+/** Top public trips by Most joined (the strip's fixed sort), 5 + See all. */
+const discover = ref<ExploreTripRow[]>([])
+const discoverStale = ref(false)
+
+async function loadDiscover() {
+  if (browserOffline()) {
+    const snap = readSnapshot<ExploreTripRow[]>(
+      window.localStorage,
+      snapshotKey('explore', '__strip'),
+    )
+    if (snap) {
+      discover.value = snap.data
+      discoverStale.value = true
+    }
+    return
+  }
+  const { data, error } = await supabase.rpc('explore_trips', {
+    p_limit: EXPLORE_STRIP_SIZE,
+    p_offset: 0,
+    p_search: null,
+    p_sort: 'most_joined',
+  })
+  if (error) {
+    if (isNetworkError(error.message)) {
+      const snap = readSnapshot<ExploreTripRow[]>(
+        window.localStorage,
+        snapshotKey('explore', '__strip'),
+      )
+      if (snap) {
+        discover.value = snap.data
+        discoverStale.value = true
+      }
+    }
+    return
+  }
+  discover.value = (data as ExploreTripRow[]) ?? []
+  discoverStale.value = false
+  if (import.meta.client) {
+    saveSnapshot(
+      window.localStorage,
+      snapshotKey('explore', '__strip'),
+      discover.value,
+      Date.now(),
+    )
+  }
+}
 
 function restoreOfflineSnapshot(): boolean {
   const snap = readSnapshot<TripRow[]>(window.localStorage, snapshotKey('expenses', '__trips_list'))
@@ -108,7 +161,7 @@ async function load() {
 
 onMounted(async () => {
   loading.value = true
-  await load()
+  await Promise.all([load(), loadDiscover()])
   loading.value = false
 })
 
@@ -183,6 +236,45 @@ function balanceBadge(trip: TripRow): { variant: 'default' | 'secondary' | 'dest
     </div>
 
     <template v-else>
+      <!-- v2-14-17: the Discover strip (plan §1.2) — top 5 public trips
+           by Most joined + See all. A glass slab above the user's own
+           trips; hidden entirely when there is nothing to discover (the
+           empty state below still carries the page). -->
+      <section v-if="discover.length" aria-label="Discover public trips" class="mb-8">
+        <div class="mb-3 flex items-baseline justify-between gap-3">
+          <h2 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            Discover public trips
+          </h2>
+          <NuxtLink
+            to="/explore"
+            class="text-primary text-sm font-medium hover:underline"
+            data-testid="discover-see-all"
+          >
+            See all
+          </NuxtLink>
+        </div>
+        <div class="glass divide-y divide-border/60 overflow-hidden rounded-2xl">
+          <NuxtLink
+            v-for="trip in discover"
+            :key="trip.trip_id"
+            :to="`/trips/${trip.trip_id}`"
+            class="flex items-center justify-between gap-3 px-4 py-3.5 transition-colors duration-150 active:bg-accent/60"
+          >
+            <div class="min-w-0">
+              <p class="truncate font-semibold">{{ trip.name }}</p>
+              <p class="text-muted-foreground mt-1 text-sm">
+                {{ formatDateRange(trip.start_date, trip.end_date) }} · by {{ trip.owner_name }} ·
+                {{ joinerCountLabel(trip.joiner_count, trip.capacity) }}
+              </p>
+            </div>
+            <Badge variant="outline" class="shrink-0">{{ joinModeLabel(trip.join_mode) }}</Badge>
+          </NuxtLink>
+        </div>
+        <p v-if="discoverStale" class="text-muted-foreground mt-2 text-xs" role="status">
+          You're offline — the strip is as you last viewed it.
+        </p>
+      </section>
+
       <!-- Empty state (NFR-UX-06, shared component since M6) -->
       <EmptyState
         v-if="summaries.length === 0"

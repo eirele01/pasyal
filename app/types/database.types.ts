@@ -48,9 +48,20 @@ export interface Database {
           end_date: string
           base_currency: CurrencyCode
           owner_id: string
+          // v2-14-17: NOT client-selected anymore — the column is revoked
+          // from authenticated (§3.1); the owner fetches it through the
+          // get_trip_invite_code RPC instead.
           invite_code: string
           status: 'active' | 'archived'
           created_at: string
+          is_public: boolean
+          public_join_mode: 'open' | 'approval'
+          public_joiner_role: 'follower' | 'editor'
+          public_max_joiners: number | null
+          public_show_itinerary: boolean
+          public_show_members: boolean
+          public_show_expenses: boolean
+          public_show_location: boolean
         }
         Insert: {
           id?: string
@@ -62,6 +73,14 @@ export interface Database {
           invite_code?: string
           status?: 'active' | 'archived'
           created_at?: string
+          is_public?: boolean
+          public_join_mode?: 'open' | 'approval'
+          public_joiner_role?: 'follower' | 'editor'
+          public_max_joiners?: number | null
+          public_show_itinerary?: boolean
+          public_show_members?: boolean
+          public_show_expenses?: boolean
+          public_show_location?: boolean
         }
         Update: {
           id?: string
@@ -73,6 +92,14 @@ export interface Database {
           invite_code?: string
           status?: 'active' | 'archived'
           created_at?: string
+          is_public?: boolean
+          public_join_mode?: 'open' | 'approval'
+          public_joiner_role?: 'follower' | 'editor'
+          public_max_joiners?: number | null
+          public_show_itinerary?: boolean
+          public_show_members?: boolean
+          public_show_expenses?: boolean
+          public_show_location?: boolean
         }
         Relationships: []
       }
@@ -85,6 +112,8 @@ export interface Database {
           role: 'owner' | 'member' | 'guest'
           sharing_enabled: boolean
           joined_at: string
+          /** v2-14-17: joined through Explore (demotable; invited members are not). */
+          via_public: boolean
         }
         Insert: {
           id?: string
@@ -94,6 +123,7 @@ export interface Database {
           role?: 'owner' | 'member' | 'guest'
           sharing_enabled?: boolean
           joined_at?: string
+          via_public?: boolean
         }
         Update: {
           id?: string
@@ -103,6 +133,7 @@ export interface Database {
           role?: 'owner' | 'member' | 'guest'
           sharing_enabled?: boolean
           joined_at?: string
+          via_public?: boolean
         }
         Relationships: []
       }
@@ -527,6 +558,43 @@ export interface Database {
           },
         ]
       }
+      trip_followers: {
+        Row: {
+          id: string
+          trip_id: string
+          user_id: string
+          status: 'pending' | 'joined'
+          requested_at: string
+          joined_at: string | null
+        }
+        Insert: {
+          id?: string
+          trip_id: string
+          user_id: string
+          status?: 'pending' | 'joined'
+          requested_at?: string
+          joined_at?: string | null
+        }
+        Update: {
+          id?: string
+          trip_id?: string
+          user_id?: string
+          status?: 'pending' | 'joined'
+          requested_at?: string
+          joined_at?: string | null
+        }
+        // No client write path — join/request/approve are RPC-only. The
+        // owner's queue embeds profiles for display names (v2-14-17).
+        Relationships: [
+          {
+            foreignKeyName: 'trip_followers_user_id_fkey',
+            columns: ['user_id'],
+            isOneToOne: false,
+            referencedRelation: 'profiles',
+            referencedColumns: ['id'],
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -588,6 +656,56 @@ export interface Database {
         // supabase-js GenericFunction contract and silently collapses the
         // whole schema's typing (found in the M6 hardening typecheck pass).
         Args: { p_trip_id: string; p_items: ReorderItemInput[] }
+        Returns: undefined
+      }
+      // ── v2-14-17: Public Trips ──
+      explore_trips: {
+        Args: { p_limit?: number; p_offset?: number; p_search?: string | null; p_sort?: string }
+        Returns: ExploreTripRow[]
+      }
+      get_public_trip: {
+        Args: { p_trip_id: string }
+        // SECURITY DEFINER returning jsonb — the visitor header object.
+        Returns: PublicTripData
+      }
+      get_trip_invite_code: {
+        Args: { p_trip_id: string }
+        Returns: string // owner-only (§3.1)
+      }
+      join_public_trip: {
+        Args: { p_trip_id: string }
+        Returns: string // follower row id, or member row id for editor trips
+      }
+      request_join_public_trip: {
+        Args: { p_trip_id: string }
+        Returns: string // pending follower row id
+      }
+      cancel_join_request: {
+        Args: { p_trip_id: string }
+        Returns: undefined
+      }
+      approve_join_request: {
+        Args: { p_follower_id: string }
+        Returns: undefined
+      }
+      decline_join_request: {
+        Args: { p_follower_id: string }
+        Returns: undefined
+      }
+      leave_public_trip: {
+        Args: { p_trip_id: string }
+        Returns: undefined
+      }
+      remove_follower: {
+        Args: { p_follower_id: string }
+        Returns: undefined
+      }
+      promote_follower: {
+        Args: { p_follower_id: string }
+        Returns: undefined
+      }
+      demote_member: {
+        Args: { p_member_id: string }
         Returns: undefined
       }
     }
@@ -679,6 +797,68 @@ export interface MyTripSummaryRow {
   my_role: 'owner' | 'member' | 'guest'
   member_count: number
   my_net_minor: number
+}
+
+// ── v2-14-17: Public Trips row types ──
+
+/** The viewer's own relationship to a public trip (explore + visitor). */
+export type PublicTripViewerState = 'owner' | 'member' | 'follower' | 'pending' | 'none'
+
+/** Row shape returned by the explore_trips RPC (v2-14-17). */
+export interface ExploreTripRow {
+  trip_id: string
+  name: string
+  start_date: string
+  end_date: string
+  owner_name: string
+  member_count: number
+  joiner_count: number
+  capacity: number | null
+  join_mode: 'open' | 'approval'
+  is_full: boolean
+  my_state: PublicTripViewerState
+}
+
+/** Curated member directory entry (D-PT-10: readable expense names). */
+export interface PublicMemberDirEntry {
+  id: string
+  display_name: string
+}
+
+/** The get_public_trip RPC payload (visitor header + settings + state). */
+export interface PublicTripData {
+  trip_id: string
+  name: string
+  start_date: string
+  end_date: string
+  base_currency: string
+  status: 'active' | 'archived'
+  owner_name: string
+  is_public: boolean
+  join_mode: 'open' | 'approval'
+  joiner_role: 'follower' | 'editor'
+  capacity: number | null
+  show_itinerary: boolean
+  show_members: boolean
+  show_expenses: boolean
+  show_location: boolean
+  ended: boolean
+  member_count: number
+  joiner_count: number
+  is_full: boolean
+  my_state: PublicTripViewerState
+  members: PublicMemberDirEntry[]
+}
+
+/** The owner's followers queue row (Members tab, v2-14-17). */
+export interface TripFollowerRow {
+  id: string
+  trip_id: string
+  user_id: string
+  status: 'pending' | 'joined'
+  requested_at: string
+  joined_at: string | null
+  display_name: string
 }
 
 // ── M2 row types (expenses and settlement core, SPEC §14.2) ──

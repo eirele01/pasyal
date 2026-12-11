@@ -9,7 +9,7 @@ definePageMeta({ middleware: 'auth' })
 const route = useRoute()
 const tripId = route.params.id as string
 
-const { trip, membersCanonical, load, currencyExponent } = useTripData(tripId)
+const { trip, membersCanonical, load, currencyExponent, isViewer } = useTripData(tripId)
 
 useSeoMeta({ title: 'Add expense' })
 
@@ -41,7 +41,7 @@ function onSaved(expenseId: string) {
       <h2 class="mt-1 text-lg font-semibold tracking-tight">Add expense</h2>
     </div>
 
-    <div v-if="trip" data-tour="expense-form">
+    <div v-if="trip && !isViewer" data-tour="expense-form">
       <ExpenseForm
         :trip="trip"
         :members="membersCanonical"
@@ -49,6 +49,9 @@ function onSaved(expenseId: string) {
         @saved="onSaved"
         @cancel="navigateTo(`/trips/${tripId}/expenses`)"
       />
+    </div>
+    <div v-else-if="isViewer" class="text-muted-foreground glass rounded-2xl border-dashed px-4 py-10 text-center text-sm">
+      You're only following this trip — expenses are read-only for you.
     </div>
     <div v-else class="text-muted-foreground py-12 text-center text-sm">Loading trip…</div>
   </div>

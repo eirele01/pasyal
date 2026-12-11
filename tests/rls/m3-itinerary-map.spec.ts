@@ -144,8 +144,9 @@ d('M3 itinerary and map (SPEC §14.2, FR-ITN-01…06, NFR-SEC-03)', () => {
     tripId = created as string
 
     // Bob joins through the invite link (FR-MEM-01 path).
-    const { data: trip } = await alice.from('trips').select('invite_code').eq('id', tripId).single()
-    const { error: joinError } = await bob.rpc('join_trip_by_invite', { p_code: trip!.invite_code })
+    // v2-14-17 §3.1: the code is owner-only — fetched through the RPC.
+    const { data: tripCode } = await alice.rpc('get_trip_invite_code', { p_trip_id: tripId })
+    const { error: joinError } = await bob.rpc('join_trip_by_invite', { p_code: tripCode! })
     if (joinError) throw new Error(`bob join failed: ${joinError.message}`)
   })
 
